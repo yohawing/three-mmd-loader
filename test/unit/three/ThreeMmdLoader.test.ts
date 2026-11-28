@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { MmdAnimRuntime } from "../../../src/runtime/index.js";
+import { DefaultMmdRuntime, MmdAnimRuntime } from "../../../src/runtime/index.js";
 import { FallbackCore } from "../../../src/parser/index.js";
 import { MMD_SELF_SHADOW_LAYER, ThreeMmdLoader } from "../../../src/index.js";
 import type {
@@ -570,6 +570,63 @@ describe("ThreeMmdLoader", () => {
     expect(model.mesh.geometry.morphAttributes.position).toBeUndefined();
     expect(model.mesh.morphTargetDictionary).toHaveProperty("morph0", 0);
     expect(model.mesh.morphTargetInfluences).toHaveLength(1000);
+  });
+
+  it.each([
+    { morphSplit: true, outlines: true, asyncTick: true },
+    { morphSplit: false, outlines: true, asyncTick: false },
+    { morphSplit: false, outlines: false, asyncTick: false }
+  ])("applies group-expanded material morphs on update (%o)", async (options) => {
+    const data = createSparseMorphStressModel({ edge: true });
+    const materials = data.materials();
+    const morphs = data.morphs();
+    const identity = (operation: "add" | "multiply") => (operation === "multiply" ? 1 : 0);
+    const offset = (materialIndex: number, operation: "add" | "multiply", alpha: number, edgeAlpha: number) => {
+      const i = identity(operation);
+      return {
+        materialIndex, operation, diffuse: [i, i, i, alpha] as [number, number, number, number],
+        edgeColor: [i, i, i, edgeAlpha] as [number, number, number, number], specular: [i, i, i] as [number, number, number],
+        specularPower: i, ambient: [i, i, i] as [number, number, number], edgeSize: i,
+        textureFactor: [i, i, i, i] as [number, number, number, number],
+        sphereTextureFactor: [i, i, i, i] as [number, number, number, number],
+        toonTextureFactor: [i, i, i, i] as [number, number, number, number]
+      };
+    };
+    morphs[2].type = "group";
+    morphs[2].groupOffsets = [{ morphIndex: 3, weight: 1 }];
+    morphs[3].type = "material";
+    morphs[3].materialOffsets = [offset(-1, "multiply", 0.5, 0.5)];
+    const loader = new ThreeMmdLoader({
+      core: { ...createIkFlagCore(), loadModel: () => ({ ...data, materials: () => materials, morphs: () => morphs }) },
+      runtimeFactory: () => {
+        const runtime = new DefaultMmdRuntime();
+        if (!options.asyncTick) return runtime;
+        return Object.assign(runtime, {
+          tickAsync: async (seconds: number, input: Parameters<NonNullable<MmdRuntime["tickAsync"]>>[1]) => {
+            await Promise.resolve();
+            return runtime.tick(seconds, input);
+          }
+        });
+      }
+    });
+    const model = await loader.loadModel(new Uint8Array([1]), {
+      morphSplit: options.morphSplit,
+      outlines: options.outlines
+    });
+    model.setAnimation(createEmptyMmdAnimation());
+    const [body, other] = model.mesh.material as THREE.Material[];
+    const edge = model.outlineMeshes[0]?.material as THREE.Material | undefined;
+    const proxy = model.renderOrderMeshes[0]?.material as THREE.Material | undefined;
+    for (const weight of [1, 0]) {
+      const input = { morphOverrides: { indices: Uint32Array.of(2), weights: Float32Array.of(weight) } };
+      if (options.asyncTick) await model.updateAsync(0, input);
+      else model.update(0, input);
+      const alpha = 1 - weight * 0.5;
+      expect([body.opacity, other.opacity, body.transparent]).toEqual([alpha, alpha, weight > 0]);
+      if (edge) expect(edge.opacity).toBe(alpha);
+      if (proxy) expect(proxy.opacity).toBe(alpha);
+      if (options.morphSplit) expect(model.mesh.userData.mmdMorphSplitBodyMeshes[0].material[0]).toBe(body);
+    }
   });
 
   it("uses split body meshes directly instead of duplicate render-order proxies", async () => {

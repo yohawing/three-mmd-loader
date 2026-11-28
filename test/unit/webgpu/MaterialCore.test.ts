@@ -220,14 +220,14 @@ describe("TSL material core", () => {
     const addBranch = helperBody.slice(addStart, addEnd);
 
     expect(addBranch).toContain(
-      "base.add(compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a))"
+      "compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a),"
     );
     expect(addBranch).not.toContain(".mul(2)");
 
     // Both call sites (legacy sphereComposite and dedicated dedicatedLitNoSpec)
     // must route through the single shared helper -- no re-duplicated sphere-mode
     // selector logic elsewhere in the file.
-    expect(source).toContain("applySphereComposite(baseComposite, options.sphereMode, compositeSphere, sphereTextureFactor)");
-    expect(source).toContain("applySphereComposite(dedicatedBaseComposite, options.sphereMode, compositeSphere, sphereTextureFactor)");
+    expect(source).toContain("applySphereComposite(baseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor)");
+    expect(source).toContain("applySphereComposite(dedicatedBaseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor)");
   });
 });

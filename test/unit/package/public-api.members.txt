@@ -213,8 +213,11 @@ interface MaterialRuntimeState
   edgeSize: number
   specular: [number, number, number]
   specularPower: number
+  sphereTextureAddFactor?: [number, number, number, number] | undefined
   sphereTextureFactor: [number, number, number, number]
+  textureAddFactor?: [number, number, number, number] | undefined
   textureFactor: [number, number, number, number]
+  toonTextureAddFactor?: [number, number, number, number] | undefined
   toonTextureFactor: [number, number, number, number]
 interface MaterialTextureInfo
   imageIndex: number

@@ -13,118 +13,147 @@ export function syncMmdMaterialStates(
   materials: THREE.Material | THREE.Material[],
   states: readonly MaterialRuntimeState[]
 ): void {
-  const materialList = Array.isArray(materials) ? materials : [materials];
-  materialList.forEach((material, index) => {
-    const state = states[index];
-    if (!state) {
-      return;
-    }
-    const materialColor = (material as { color?: unknown }).color;
-    if (materialColor instanceof THREE.Color) {
-      materialColor.setRGB(
-        clampColor(state.diffuse[0]),
-        clampColor(state.diffuse[1]),
-        clampColor(state.diffuse[2])
-      );
-    }
-    material.opacity = clampColor(state.diffuse[3]);
-    const flags = material.userData.mmdMaterial?.flags;
-    const suppressColor = mmdMaterialSuppressesColorAtAlpha(material.opacity, flags);
-    const transparencyMode = material.userData.mmdMaterial?.transparencyMode;
-    const usesAlphaBlend = transparencyMode === "alphaBlend";
-    material.visible = material.opacity > 0 || suppressColor;
-    material.colorWrite = !suppressColor;
-    material.transparent = usesAlphaBlend || material.opacity < 1;
-    material.depthWrite = transparencyMode
-      ? mmdMaterialDepthWrite(transparencyMode)
-      : !material.transparent;
-    material.userData.mmdMaterialState = {
-      diffuse: [...state.diffuse],
-      specular: [...state.specular],
-      specularPower: state.specularPower,
-      ambient: [...state.ambient],
-      edgeColor: [...state.edgeColor],
-      edgeSize: state.edgeSize,
-      textureFactor: [...state.textureFactor],
-      sphereTextureFactor: [...state.sphereTextureFactor],
-      toonTextureFactor: [...state.toonTextureFactor]
-    };
-    const sphereShader = material.userData.mmdSphereShader as
-      | { uniforms?: ShaderUniformMap }
-      | undefined;
-    const materialFactorShader = material.userData.mmdMaterialFactorShader as
-      | { uniforms?: ShaderUniformMap }
-      | undefined;
-    const emissive = (material as { emissive?: unknown }).emissive;
-    if (
-      !material.userData.mmdMaterialFactors?.shaderApplied &&
-      !materialFactorShader &&
-      emissive instanceof THREE.Color
-    ) {
-      emissive.setRGB(
-        clampColor(state.ambient[0]),
-        clampColor(state.ambient[1]),
-        clampColor(state.ambient[2])
-      );
-    }
-    const diffuseColorUniform = materialFactorShader?.uniforms?.mmdDiffuseColor?.value;
-    if (diffuseColorUniform instanceof THREE.Color) {
-      diffuseColorUniform.setRGB(
-        clampColor(state.diffuse[0]),
-        clampColor(state.diffuse[1]),
-        clampColor(state.diffuse[2])
-      );
-    }
-    const textureFactor = materialFactorShader?.uniforms?.mmdTextureFactor?.value;
-    if (textureFactor instanceof THREE.Vector4) {
-      textureFactor.set(
-        state.textureFactor[0],
-        state.textureFactor[1],
-        state.textureFactor[2],
-        state.textureFactor[3]
-      );
-    }
-    const sphereFactor = sphereShader?.uniforms?.mmdSphereFactor?.value;
-    if (sphereFactor instanceof THREE.Vector4) {
-      sphereFactor.set(
-        state.sphereTextureFactor[0],
-        state.sphereTextureFactor[1],
-        state.sphereTextureFactor[2],
-        state.sphereTextureFactor[3]
-      );
-    }
-    const toonFactor = materialFactorShader?.uniforms?.mmdToonTextureFactor?.value;
-    if (toonFactor instanceof THREE.Vector4) {
-      toonFactor.set(
-        state.toonTextureFactor[0],
-        state.toonTextureFactor[1],
-        state.toonTextureFactor[2],
-        state.toonTextureFactor[3]
-      );
-    }
-    const materialAmbient = materialFactorShader?.uniforms?.mmdMaterialAmbient?.value;
-    if (materialAmbient instanceof THREE.Color) {
-      materialAmbient.setRGB(
-        clampColor(state.ambient[0]),
-        clampColor(state.ambient[1]),
-        clampColor(state.ambient[2])
-      );
-    }
-    const specularColor = materialFactorShader?.uniforms?.mmdSpecularColor?.value;
-    if (specularColor instanceof THREE.Color) {
-      specularColor.setRGB(
-        clampColor(state.specular[0]),
-        clampColor(state.specular[1]),
-        clampColor(state.specular[2])
-      );
-    }
-    const specularPower = materialFactorShader?.uniforms?.mmdSpecularPower?.value;
-    const specularPowerUniform = materialFactorShader?.uniforms?.mmdSpecularPower;
-    if (typeof specularPower === "number" && specularPowerUniform) {
-      specularPowerUniform.value = state.specularPower;
-    }
+  if (!Array.isArray(materials)) {
+    syncMmdMaterialState(materials, states[0]);
+    return;
+  }
+  for (let index = 0; index < materials.length; index += 1) {
+    syncMmdMaterialState(materials[index], states[index]);
+  }
+}
+
+/** Per-frame safe: writes into the material's existing state arrays and uniforms. */
+export function syncMmdMaterialState(
+  material: THREE.Material,
+  state: MaterialRuntimeState | undefined
+): void {
+  if (!state) {
+    return;
+  }
+  const materialColor = (material as { color?: unknown }).color;
+  if (materialColor instanceof THREE.Color) {
+    setClampedRgb(materialColor, state.diffuse);
+  }
+  material.opacity = clampColor(state.diffuse[3]);
+  const metadata = material.userData.mmdMaterial;
+  const suppressColor = mmdMaterialSuppressesColorAtAlpha(material.opacity, metadata?.flags);
+  const transparencyMode = metadata?.transparencyMode;
+  const previousTransparent = material.transparent;
+  material.visible = material.opacity > 0 || suppressColor;
+  material.colorWrite = !suppressColor;
+  material.transparent = transparencyMode === "alphaBlend" || material.opacity < 1;
+  material.depthWrite = transparencyMode
+    ? mmdMaterialDepthWrite(transparencyMode)
+    : !material.transparent;
+  writeMaterialState(material, state);
+  const sphereShader = material.userData.mmdSphereShader as
+    | { uniforms?: ShaderUniformMap }
+    | undefined;
+  const materialFactorShader = material.userData.mmdMaterialFactorShader as
+    | { uniforms?: ShaderUniformMap }
+    | undefined;
+  const emissive = (material as { emissive?: unknown }).emissive;
+  if (
+    !material.userData.mmdMaterialFactors?.shaderApplied &&
+    !materialFactorShader &&
+    emissive instanceof THREE.Color
+  ) {
+    setClampedRgb(emissive, state.ambient);
+  }
+  const uniforms = materialFactorShader?.uniforms;
+  setColorUniform(uniforms?.mmdDiffuseColor, state.diffuse);
+  setVector4Uniform(uniforms?.mmdTextureFactor, state.textureFactor);
+  setVector4Uniform(uniforms?.mmdTextureAddFactor, state.textureAddFactor);
+  setVector4Uniform(sphereShader?.uniforms?.mmdSphereFactor, state.sphereTextureFactor);
+  setVector4Uniform(sphereShader?.uniforms?.mmdSphereAddFactor, state.sphereTextureAddFactor);
+  setVector4Uniform(uniforms?.mmdToonTextureFactor, state.toonTextureFactor);
+  setVector4Uniform(uniforms?.mmdToonTextureAddFactor, state.toonTextureAddFactor);
+  setColorUniform(uniforms?.mmdMaterialAmbient, state.ambient);
+  setColorUniform(uniforms?.mmdSpecularColor, state.specular);
+  const specularPowerUniform = uniforms?.mmdSpecularPower;
+  if (specularPowerUniform && typeof specularPowerUniform.value === "number") {
+    specularPowerUniform.value = state.specularPower;
+  }
+  // Only the OPAQUE program define depends on `transparent`; the rest is render state.
+  if (material.transparent !== previousTransparent) {
     material.needsUpdate = true;
-  });
+  }
+}
+
+const runtimeStateTupleKeys = [
+  "diffuse",
+  "specular",
+  "ambient",
+  "edgeColor",
+  "textureFactor",
+  "sphereTextureFactor",
+  "toonTextureFactor",
+  "textureAddFactor",
+  "sphereTextureAddFactor",
+  "toonTextureAddFactor"
+] as const;
+
+function writeMaterialState(material: THREE.Material, state: MaterialRuntimeState): void {
+  const target = material.userData.mmdMaterialState as MaterialRuntimeState | undefined;
+  if (target === state) {
+    return;
+  }
+  if (!target) {
+    material.userData.mmdMaterialState = cloneMaterialRuntimeState(state);
+    return;
+  }
+  target.specularPower = state.specularPower;
+  target.edgeSize = state.edgeSize;
+  for (let keyIndex = 0; keyIndex < runtimeStateTupleKeys.length; keyIndex += 1) {
+    const key = runtimeStateTupleKeys[keyIndex];
+    const source = state[key];
+    const destination = target[key];
+    if (!source) {
+      destination?.fill(0);
+      continue;
+    }
+    if (!destination) {
+      (target as unknown as Record<string, number[]>)[key] = source.slice();
+      continue;
+    }
+    for (let index = 0; index < source.length; index += 1) {
+      destination[index] = source[index];
+    }
+  }
+}
+
+function cloneMaterialRuntimeState(state: MaterialRuntimeState): MaterialRuntimeState {
+  const clone = { ...state } as unknown as Record<string, unknown>;
+  for (const key of runtimeStateTupleKeys) {
+    const tuple = state[key];
+    if (tuple) {
+      clone[key] = [...tuple];
+    }
+  }
+  return clone as unknown as MaterialRuntimeState;
+}
+
+function setClampedRgb(color: THREE.Color, value: readonly number[]): void {
+  color.setRGB(clampColor(value[0]), clampColor(value[1]), clampColor(value[2]));
+}
+
+function setColorUniform(uniform: { value: unknown } | undefined, value: readonly number[]): void {
+  if (uniform?.value instanceof THREE.Color) {
+    setClampedRgb(uniform.value, value);
+  }
+}
+
+function setVector4Uniform(
+  uniform: { value: unknown } | undefined,
+  value: readonly number[] | undefined
+): void {
+  if (uniform?.value instanceof THREE.Vector4) {
+    if (value) {
+      uniform.value.set(value[0], value[1], value[2], value[3]);
+    } else {
+      uniform.value.set(0, 0, 0, 0);
+    }
+  }
 }
 
 export function syncMmdSpecularDirection(

@@ -1184,10 +1184,10 @@ describe("Three.js MMD materials", () => {
     expect(source).toContain("vec3 ywMmdEyeDir = normalize( vViewPosition );");
     expect(source).toContain("#define MMD_SPHERE_MODE 2");
     expect(source).toContain(
-      "ywMmdBase *= ywMmdApplyMul( ywMmdSphere, mmdSphereFactor );"
+      "ywMmdBase *= ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );"
     );
     expect(source).toContain(
-      "ywMmdBase += ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor );"
+      "ywMmdBase += ywMmdApplyAddFactor( ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );"
     );
     expect(source.indexOf("ywMmdBase *= ywMmdTex;")).toBeLessThan(
       source.indexOf("#elif MMD_SPHERE_MODE == 2")

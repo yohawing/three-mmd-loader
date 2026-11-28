@@ -134,6 +134,16 @@ export interface MaterialRuntimeState {
   textureFactor: [number, number, number, number];
   sphereTextureFactor: [number, number, number, number];
   toonTextureFactor: [number, number, number, number];
+  /**
+   * Additive diffuse-texture factor aggregated from add-type material morphs.
+   * Applied after the multiply factor as `clamp(c + (c - 1) * a, 0, 1) + rgb`.
+   * Omitted or `(0, 0, 0, 0)` leaves the texture unchanged.
+   */
+  textureAddFactor?: [number, number, number, number];
+  /** Additive sphere-texture factor; same semantics as {@link textureAddFactor}. */
+  sphereTextureAddFactor?: [number, number, number, number];
+  /** Additive toon-texture factor; same semantics as {@link textureAddFactor}. */
+  toonTextureAddFactor?: [number, number, number, number];
 }
 
 export interface MaterialFlags {

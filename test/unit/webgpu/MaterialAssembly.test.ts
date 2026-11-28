@@ -8,6 +8,7 @@ import {
   createMmdTslMaterialFromSource,
   replaceMmdModelMaterialsWithTsl
 } from "../../../src/webgpu/material-assembly.js";
+import { syncMmdTslMaterialState } from "../../../src/webgpu/material-core.js";
 
 describe("TSL material assembly", () => {
   it.each([0, 0.25, 1])("preserves PMX caster edge alpha %s before runtime evaluation", (alpha) => {
@@ -16,6 +17,31 @@ describe("TSL material assembly", () => {
     source.userData.mmdMaterial.flags.selfShadowMap = true;
     const material = createMmdTslMaterialFromSource(source);
     expect(material.userData.mmdReferenceEdgeAlpha).toBe(alpha);
+    material.dispose();
+    source.dispose();
+  });
+
+  it("shares the evaluated material-morph state object with the source material", () => {
+    const source = createSourceMaterial({ edgeSize: 0 });
+    const state = {
+      diffuse: [1, 1, 1, 1] as [number, number, number, number],
+      specular: [0, 0, 0] as [number, number, number],
+      specularPower: 0,
+      ambient: [0, 0, 0] as [number, number, number],
+      edgeColor: [0, 0, 0, 1] as [number, number, number, number],
+      edgeSize: 0,
+      textureFactor: [1, 1, 1, 1] as [number, number, number, number],
+      sphereTextureFactor: [1, 1, 1, 1] as [number, number, number, number],
+      toonTextureFactor: [1, 1, 1, 1] as [number, number, number, number],
+      textureAddFactor: [0, 0, 0, 0] as [number, number, number, number]
+    };
+    source.userData.mmdMaterialState = state;
+    const material = createMmdTslMaterialFromSource(source);
+    expect(material.userData.mmdMaterialState).toBe(state);
+    state.diffuse[3] = 0.5;
+    state.textureAddFactor[0] = 0.25;
+    syncMmdTslMaterialState(material, material.userData.mmdMaterialState);
+    expect([material.opacity, material.transparent]).toEqual([0.5, true]);
     material.dispose();
     source.dispose();
   });

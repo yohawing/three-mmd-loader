@@ -40,6 +40,11 @@ const MMD_TEXTURE_FACTOR_HELPERS = [
   "vec3 ywMmdApplyAdd( vec3 c, vec4 f ) {",
   "  return c * f.rgb * f.a;",
   "}",
+  // Add-type material morph factor (§2 applyAdd, saba mmd.frag ComputeTexAddFactor).
+  // f = (0,0,0,0) is the identity for any c already in [0, 1].
+  "vec3 ywMmdApplyAddFactor( vec3 c, vec4 f ) {",
+  "  return clamp( c + ( c - 1.0 ) * f.a, 0.0, 1.0 ) + f.rgb;",
+  "}",
   // sRGB <-> linear helpers so the MMD formula runs in gamma (sRGB) space (§1)
   // while still feeding Three's linear -> sRGB output encode correctly.
   "vec3 ywMmdLinearToGamma( vec3 c ) {",
@@ -65,7 +70,9 @@ const MMD_TEXTURE_FACTOR_HELPERS = [
 const MMD_FRAGMENT_PARS = [
   "varying vec3 vMmdNormal;",
   "uniform vec4 mmdTextureFactor;",
+  "uniform vec4 mmdTextureAddFactor;",
   "uniform vec4 mmdToonTextureFactor;",
+  "uniform vec4 mmdToonTextureAddFactor;",
   "uniform vec3 mmdDiffuseColor;",
   "uniform vec3 mmdMaterialAmbient;",
   "uniform vec3 mmdSpecularColor;",
@@ -125,7 +132,7 @@ const MMD_OPAQUE_FRAGMENT = [
   "  #endif",
   "  #ifdef USE_MAP",
   // mmdTextureFactor is the morph-aggregated multiply tint (identity = (1,1,1,1)).
-  "    vec3 ywMmdTex = ywMmdApplyMul( sampledMmdDiffuse.rgb, mmdTextureFactor );",
+  "    vec3 ywMmdTex = ywMmdApplyAddFactor( ywMmdApplyMul( sampledMmdDiffuse.rgb, mmdTextureFactor ), mmdTextureAddFactor );",
   "    ywMmdBase *= ywMmdTex;",
   "  #endif",
   "  #ifdef USE_MMD_SPHERE",
@@ -136,10 +143,10 @@ const MMD_OPAQUE_FRAGMENT = [
   // to gamma for the MMD (gamma-space) composite.
   "    vec3 ywMmdSphere = ywMmdLinearToGamma( texture2D( mmdSphereMap, ywMmdSphereUv ).rgb );",
   "    #if MMD_SPHERE_MODE == 1",
-  "      ywMmdBase *= ywMmdApplyMul( ywMmdSphere, mmdSphereFactor );",
+  "      ywMmdBase *= ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );",
   "    #elif MMD_SPHERE_MODE == 2",
   // The aggregated morph factor already contains the sphere weight (identity = 1).
-  "      ywMmdBase += ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor );",
+  "      ywMmdBase += ywMmdApplyAddFactor( ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );",
   "    #elif MMD_SPHERE_MODE == 3",
   "      ywMmdBase = mix( ywMmdBase, ywMmdSphere, mmdSphereFactor.a );",
   "    #endif",
@@ -155,11 +162,11 @@ const MMD_OPAQUE_FRAGMENT = [
   "    if ( ywMmdShadowEnabled ) {",
   "    vec3 ywMmdSelfShadowToon = texture2D( gradientMap, vec2( "
     + `${MMD_TOON_SAMPLE_U.toFixed(1)}, ${MMD_SELF_SHADOW_TOON_V.toFixed(1)} ) ).rgb;`,
-  "    ywMmdSelfShadowToon = ywMmdApplyMul( ywMmdSelfShadowToon, mmdToonTextureFactor );",
+  "    ywMmdSelfShadowToon = ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdSelfShadowToon, mmdToonTextureFactor ), mmdToonTextureAddFactor );",
   "    ywMmdToonLight = mix( ywMmdSelfShadowToon, vec3( 1.0 ), ywMmdVis );",
   "    } else {",
   `    vec3 ywMmdToon = texture2D( gradientMap, vec2( ${MMD_TOON_SAMPLE_U.toFixed(1)}, ywMmdLn ) ).rgb;`,
-  "    ywMmdToon = ywMmdApplyMul( ywMmdToon, mmdToonTextureFactor );",
+  "    ywMmdToon = ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdToon, mmdToonTextureFactor ), mmdToonTextureAddFactor );",
   "    ywMmdToonLight = ywMmdToon;",
   "    }",
   "    vec3 ywMmdColor = ywMmdBase * ywMmdToonLight;",
@@ -203,6 +210,8 @@ export function attachMmdMaterialFactors(material: THREE.Material): void {
     previousOnBeforeCompile(shader, renderer);
     shader.uniforms.mmdTextureFactor = { value: new THREE.Vector4(1, 1, 1, 1) };
     shader.uniforms.mmdToonTextureFactor = { value: new THREE.Vector4(1, 1, 1, 1) };
+    shader.uniforms.mmdTextureAddFactor = { value: new THREE.Vector4(0, 0, 0, 0) };
+    shader.uniforms.mmdToonTextureAddFactor = { value: new THREE.Vector4(0, 0, 0, 0) };
     shader.uniforms.mmdDiffuseColor = {
       value: new THREE.Color(rawDiffuse[0], rawDiffuse[1], rawDiffuse[2])
     };
@@ -255,6 +264,8 @@ export function attachMmdMaterialFactors(material: THREE.Material): void {
           diffuse: [number, number, number, number];
           textureFactor: [number, number, number, number];
           toonTextureFactor: [number, number, number, number];
+          textureAddFactor?: [number, number, number, number];
+          toonTextureAddFactor?: [number, number, number, number];
           ambient: [number, number, number];
           specular: [number, number, number];
           specularPower: number;
@@ -278,6 +289,12 @@ export function attachMmdMaterialFactors(material: THREE.Material): void {
         materialState.toonTextureFactor[2],
         materialState.toonTextureFactor[3]
       );
+      if (materialState.textureAddFactor) {
+        shader.uniforms.mmdTextureAddFactor.value.fromArray(materialState.textureAddFactor);
+      }
+      if (materialState.toonTextureAddFactor) {
+        shader.uniforms.mmdToonTextureAddFactor.value.fromArray(materialState.toonTextureAddFactor);
+      }
       shader.uniforms.mmdMaterialAmbient.value.setRGB(
         clampColor(materialState.ambient[0]),
         clampColor(materialState.ambient[1]),
@@ -413,9 +430,16 @@ export function attachMmdSphereTexture(
     previousOnBeforeCompile(shader, renderer);
     shader.uniforms.mmdSphereMap = { value: texture };
     shader.uniforms.mmdSphereFactor = { value: new THREE.Vector4(1, 1, 1, 1) };
+    shader.uniforms.mmdSphereAddFactor = { value: new THREE.Vector4(0, 0, 0, 0) };
     const materialState = material.userData.mmdMaterialState as
-      | { sphereTextureFactor?: [number, number, number, number] }
+      | {
+          sphereTextureFactor?: [number, number, number, number];
+          sphereTextureAddFactor?: [number, number, number, number];
+        }
       | undefined;
+    if (materialState?.sphereTextureAddFactor) {
+      shader.uniforms.mmdSphereAddFactor.value.fromArray(materialState.sphereTextureAddFactor);
+    }
     if (materialState?.sphereTextureFactor) {
       shader.uniforms.mmdSphereFactor.value.set(
         materialState.sphereTextureFactor[0],
@@ -434,7 +458,8 @@ export function attachMmdSphereTexture(
         "#define USE_MMD_SPHERE",
         `#define MMD_SPHERE_MODE ${mmdSphereModeToUniform(sphereMode)}`,
         "uniform sampler2D mmdSphereMap;",
-        "uniform vec4 mmdSphereFactor;"
+        "uniform vec4 mmdSphereFactor;",
+        "uniform vec4 mmdSphereAddFactor;"
       ].join("\n")
     );
   };
