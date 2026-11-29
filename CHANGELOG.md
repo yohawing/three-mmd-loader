@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [0.9.1] - 2026-11-29
+
+This release makes PMX material morphs take effect and updates the bundled mmd-anim runtime to v0.5.7.
+
+### Added
+
+- Added the optional `textureAddFactor`, `sphereTextureAddFactor`, and `toonTextureAddFactor` fields to `MaterialRuntimeState` for add-type texture, sphere, and toon factors.
+
+### Changed
+
+- Update the bundled mmd-anim runtime to v0.5.7. PMX 2.1 models that contain flip or impulse morphs now load in the mmd-anim runtime. Previously these morphs were skipped with the wrong size, so the runtime failed to load the model and the loader fell back to `DefaultMmdRuntime`. Bullet physics now skips contact manifolds that have no contacts.
+- Update each shared skeleton once per render sync instead of once per mesh (#48).
+- `syncMmdMaterialStates` and `syncMmdOutlineMaterialStates` now write into the existing state and set `material.needsUpdate` only when `transparent` changes, instead of reallocating state and recompiling on every call.
+
+### Fixed
+
+- PMX material morphs now take effect. Every field is evaluated: diffuse, specular, ambient, edge color and size, and the texture, sphere, and toon factors. The result is applied to the model, its render-order and outline proxies, and the experimental `./webgpu` pipeline. Previously material morph keys were ignored. Known limits:
+  - A material whose edge starts at size 0, or at alpha 0 on `./webgpu`, has no outline, so a morph cannot make one appear.
+  - Flip and impulse morphs (PMX 2.1) are not evaluated.
+- Multiply and add sphere textures now scale the material alpha by the sphere texel alpha, as MMD does. Previously the transparent black area of a highlight sphere darkened the material instead of fading it out.
+
 ## [0.9.0] - 2026-11-21
 
 This release deprecates APIs ahead of the 1.0.0 public API freeze. The deprecated APIs remain available throughout 0.9.x; see the [migration guide](docs/guides/migration-to-1-0.md) for replacements. This release also includes the physics fixes from mmd-anim v0.5.5.
