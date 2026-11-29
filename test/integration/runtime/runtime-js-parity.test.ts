@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { Vector3 } from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { DefaultMmdRuntime } from "../../../src/runtime/index.js";
+import { DefaultMmdRuntime, MmdAnimRuntime } from "../../../src/runtime/index.js";
 import { ThreeMmdLoader } from "../../../src/index.js";
 import type {
   MmdAnimation,
@@ -22,6 +23,7 @@ const fixtureOutputDir = resolve("test/fixtures/generated/runtime-js-parity");
 const modelPath = resolve(fixtureOutputDir, "minimal-loader-smoke.pmx");
 const skinningModelPath = resolve(fixtureOutputDir, "bdef2-two-bone-strip.pmx");
 const appendModelPath = resolve(fixtureOutputDir, "append-rotate-ascii.pmx");
+const appendTranslationModelPath = resolve(fixtureOutputDir, "append-translate-ascii.pmx");
 const ikModelPath = resolve(fixtureOutputDir, "ik-chain-ascii.pmx");
 const physicsModelPath = resolve(fixtureOutputDir, "physics-handoff-ascii.pmx");
 const vmdOutputDir = resolve(fixtureOutputDir, "camera-light-vmd");
@@ -55,6 +57,13 @@ describe("runtime JS parity generated fixtures", () => {
       "append-rotate-ascii",
       "--output",
       appendModelPath
+    ]);
+    await execFileAsync(process.execPath, [
+      pmxGeneratorPath,
+      "--case",
+      "append-translate-ascii",
+      "--output",
+      appendTranslationModelPath
     ]);
     await execFileAsync(process.execPath, [
       pmxGeneratorPath,
@@ -160,6 +169,47 @@ describe("runtime JS parity generated fixtures", () => {
     expect(appendEffectMetrics.maxAbsError).toBeGreaterThan(0.1);
   });
 
+  it("keeps append translation relative to the bind pose through IK and rewinds", async () => {
+    const motionPath = resolve(appendVmdOutputDir, "translate-append-source.vmd");
+    const native = await loadRuntimeCase("mmd-anim", appendTranslationModelPath, motionPath);
+    const js = await loadRuntimeCase("js", appendTranslationModelPath, motionPath);
+    const parsed = await loadRuntimeCase("mmd-anim", appendTranslationModelPath, motionPath);
+    expect(native.runtime).toBeInstanceOf(MmdAnimRuntime);
+    expect(js.runtime).toBeInstanceOf(DefaultMmdRuntime);
+    expect(parsed.runtime).toBeInstanceOf(MmdAnimRuntime);
+    parsed.model.update(0, { physics: false });
+    parsed.model.setAnimation({ ...parsed.animation, bytes: new Uint8Array() });
+
+    for (const frame of [0, 1, 1, 2, 0, 1, 0]) {
+      const moved = frame === 1;
+      // The source's Three.js delta at frame 1 is [4, 1, -3] with its bone morph.
+      // The inverse inherits half of that at -0.25; local reads only the link's own VMD delta.
+      const expectedLink = moved ? [5, 7.5, -5.5] : [3, 4, 0];
+      const expectedInverse = moved ? [4.5, 3.875, 0.375] : [5, 4, 0];
+      const expectedLocal = moved ? [7, 4.75, -1] : [7, 4, 0];
+      const expectedVertex = moved ? [-0.5, 1.425, 0.125] : [0, 1.55, -0.25];
+      for (const { model, runtime } of [native, js, parsed]) {
+        if (frame === 0) runtime.seek(0);
+        model.update(frame / frameRate, { physics: false });
+        const [, , , link, tip, goal, inverse, local] = model.mesh.skeleton.bones;
+        const vertex = model.mesh.getVertexPosition(3, new Vector3());
+
+        for (const [actual, expected] of [
+          [link.position, expectedLink], [inverse.position, expectedInverse],
+          [local.position, expectedLocal], [vertex, expectedVertex]
+        ] as const) {
+          expect(compareValues(actual.toArray(), expected).maxAbsError).toBeLessThanOrEqual(epsilon);
+        }
+        expect(tip.getWorldPosition(new Vector3()).distanceTo(goal.getWorldPosition(new Vector3())))
+          .toBeLessThanOrEqual(epsilon);
+      }
+
+      const nativeIk = readIkState(native.runtime);
+      expect(compareValues(nativeIk, readIkState(js.runtime)).maxAbsError).toBeLessThanOrEqual(epsilon);
+      expect(compareValues(nativeIk, readIkState(parsed.runtime)).maxAbsError).toBeLessThanOrEqual(epsilon);
+    }
+  });
+
   it("matches TypeScript and mmd-anim/WASM IK stage", async () => {
     const motionPath = resolve(ikVmdOutputDir, "ik-target-offset.vmd");
     const candidate = await loadRuntimeCase("mmd-anim", ikModelPath, motionPath);
@@ -243,9 +293,9 @@ async function loadRuntimeCase(kind: "mmd-anim" | "js", currentModelPath: string
         })
       });
   const model = await loader.loadModel(modelBytes);
-  const animation = await loader.loadAnimation(motionBytes);
-  model.runtime.setAnimation(animation.animation, model.mesh);
-  return { model, runtime: model.runtime };
+  const { animation } = await loader.loadAnimation(motionBytes);
+  model.setAnimation(animation);
+  return { model, runtime: model.runtime, animation };
 }
 
 async function loadPhysicsRuntimeCase(

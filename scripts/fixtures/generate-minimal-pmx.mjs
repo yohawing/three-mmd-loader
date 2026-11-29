@@ -37,6 +37,40 @@ const REST_POSE_CASES = {
     ],
     watchBone: "waist"
   },
+  "append-translate-ascii": {
+    englishName: "AppendTranslateAscii",
+    comment: "Chained and local translation grants with a bone morph and an IK link.",
+    bones: [
+      bone("center", "center", [0, 0, 0], -1),
+      bone("pivot", "pivot", [0, 0, 0], 0),
+      bone("appendSource", "appendSource", [1, 2, -1], 1),
+      bone("link", "link", [3, 4, 0], 0, {
+        flags: BASE_BONE_FLAGS | 0x0200,
+        appendTransform: { parent: 2, weight: 0.5 }
+      }),
+      bone("tip", "tip", [4, 4, 0], 3),
+      bone("goal", "goal", [3, 5, 0], 0, {
+        flags: BASE_BONE_FLAGS | 0x0020,
+        ik: { target: 4, loopCount: 8, limitAngle: Math.PI, links: [{ bone: 3 }] }
+      }),
+      bone("inverse", "inverse", [5, 4, 0], 0, {
+        flags: BASE_BONE_FLAGS | 0x0200,
+        appendTransform: { parent: 3, weight: -0.25 }
+      }),
+      bone("local", "local", [7, 4, 0], 0, {
+        flags: BASE_BONE_FLAGS | 0x0280,
+        appendTransform: { parent: 3, weight: 0.25 }
+      })
+    ],
+    morphs: [{
+      name: "boneMove",
+      englishName: "BoneMove",
+      type: "bone",
+      offsets: [{ boneIndex: 2, translation: [0, 2, 2], rotation: [0, 0, 0, 1] }]
+    }],
+    geometry: defaultGeometry(6),
+    watchBone: "inverse"
+  },
   "append-local": {
     englishName: "RestPoseAppendLocal",
     comment: "Rest pose fixture with local appendRotate metadata.",
@@ -1116,7 +1150,7 @@ export function generateRestPosePmx(caseId) {
     comment: "redistribution-safe rest pose regression fixture",
     englishComment: restCase.comment,
     bones: restCase.bones,
-    morphs: false,
+    morphs: restCase.morphs ?? false,
     geometry: restCase.geometry ?? defaultGeometry(),
     materials: restCase.materials ?? [defaultMaterial()],
     textures: [],
@@ -1438,13 +1472,13 @@ function defaultIndexSizes() {
   };
 }
 
-function defaultGeometry() {
+function defaultGeometry(lastVertexBone = 2) {
   return {
     vertices: [
     { position: [-0.4, 0, -0.25], uv: [0, 1], bone: 0 },
     { position: [0.4, 0, -0.25], uv: [1, 1], bone: 0 },
     { position: [0, 1.1, 0], uv: [0.5, 0], bone: 1 },
-    { position: [0, 1.55, 0.25], uv: [0.5, 0.5], bone: 2 }
+    { position: [0, 1.55, 0.25], uv: [0.5, 0.5], bone: lastVertexBone }
     ],
     indices: [
       0, 1, 2,
@@ -2554,6 +2588,15 @@ function writeCustomMorph(writer, morph, indexSizes) {
   writer.text(morph.englishName);
   writer.u8(morph.panel ?? 4);
   switch (morph.type) {
+    case "bone":
+      writer.u8(2);
+      writer.i32(morph.offsets.length);
+      for (const offset of morph.offsets) {
+        writer.index(offset.boneIndex, indexSizes.bone);
+        writer.vec3(offset.translation);
+        writer.vec4(offset.rotation);
+      }
+      return;
     case "material":
       writer.u8(8);
       writer.i32(morph.offsets.length);
