@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 
+import * as THREE from "three";
 import * as TSL from "three/tsl";
 import { describe, expect, it } from "vitest";
 
@@ -201,6 +202,14 @@ describe("TSL material core", () => {
     expect(material.colorNode).toBeDefined();
   });
 
+  it("scales opacity by the sphere texel alpha only for multiply and add spheres", () => {
+    const sphereMap = new THREE.Texture();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "multiply" }).opacityNode).toBeTruthy();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "add" }).opacityNode).toBeTruthy();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "subTexture" }).opacityNode).toBeFalsy();
+    expect(createMmdTslToonMaterial({ sphereMode: "multiply" }).opacityNode).toBeFalsy();
+  });
+
   it("uses the same top-down sphere image coordinates as WebGL", async () => {
     const source = await readFile("src/webgpu/material-core.ts", "utf8");
     expect(source).toContain('mmdNormal.xy.mul(TSL.vec2(0.5, -0.5)).add(TSL.vec2(0.5, 0.5))');
@@ -220,14 +229,14 @@ describe("TSL material core", () => {
     const addBranch = helperBody.slice(addStart, addEnd);
 
     expect(addBranch).toContain(
-      "base.add(compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a))"
+      "compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a),"
     );
     expect(addBranch).not.toContain(".mul(2)");
 
     // Both call sites (legacy sphereComposite and dedicated dedicatedLitNoSpec)
     // must route through the single shared helper -- no re-duplicated sphere-mode
     // selector logic elsewhere in the file.
-    expect(source).toContain("applySphereComposite(baseComposite, options.sphereMode, compositeSphere, sphereTextureFactor)");
-    expect(source).toContain("applySphereComposite(dedicatedBaseComposite, options.sphereMode, compositeSphere, sphereTextureFactor)");
+    expect(source).toContain("applySphereComposite(baseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor)");
+    expect(source).toContain("applySphereComposite(dedicatedBaseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor)");
   });
 });

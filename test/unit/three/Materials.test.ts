@@ -1184,10 +1184,10 @@ describe("Three.js MMD materials", () => {
     expect(source).toContain("vec3 ywMmdEyeDir = normalize( vViewPosition );");
     expect(source).toContain("#define MMD_SPHERE_MODE 2");
     expect(source).toContain(
-      "ywMmdBase *= ywMmdApplyMul( ywMmdSphere, mmdSphereFactor );"
+      "ywMmdBase *= ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );"
     );
     expect(source).toContain(
-      "ywMmdBase += ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor );"
+      "ywMmdBase += ywMmdApplyAddFactor( ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );"
     );
     expect(source.indexOf("ywMmdBase *= ywMmdTex;")).toBeLessThan(
       source.indexOf("#elif MMD_SPHERE_MODE == 2")
@@ -1195,6 +1195,19 @@ describe("Three.js MMD materials", () => {
     expect(source.indexOf("#elif MMD_SPHERE_MODE == 2")).toBeLessThan(
       source.indexOf("vec3 ywMmdToonLight")
     );
+  });
+
+  it("scales diffuse alpha by the sphere texel alpha for multiply and add spheres", () => {
+    const material = new THREE.MeshToonMaterial();
+    attachMmdMaterialFactors(material);
+    attachMmdSphereTexture(material, "multiply", new THREE.Texture());
+    const shader = createMmdShaderScaffold();
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const source = shader.fragmentShader;
+    expect(source).toContain("#define MMD_SPHERE_MODE 1");
+    const guard = source.indexOf("#if MMD_SPHERE_MODE == 1 || MMD_SPHERE_MODE == 2");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(source.indexOf("diffuseColor.a *= ywMmdSphereTexel.a;")).toBeGreaterThan(guard);
   });
 
   it("uses sphere morph alpha as additive sphere weight instead of adding identity", () => {

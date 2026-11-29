@@ -2,7 +2,11 @@ import * as THREE from "three/webgpu";
 import { validateMmdTslSkinningCapacity } from "./skinning-capacity.js";
 import { getMmdShadowProjection } from "../three/mmd-shadow-projection.js";
 
-import type { MaterialRuntimeState } from "../parser/model/modelTypes.js";
+import type { MaterialFlags, MaterialRuntimeState } from "../parser/model/modelTypes.js";
+import {
+  mmdMaterialSuppressesColorAtAlpha,
+  mmdMorphedMaterialAlphaTest
+} from "../three/material/material-metadata.js";
 import {
   replaceMmdModelMaterialsWithTsl,
   type MmdTslMaterialAssemblyOptions
@@ -492,7 +496,7 @@ function createInitializedPipeline(
       }
       const materialState = material.userData.mmdMaterialState as MaterialRuntimeState | undefined;
       if (materialState) {
-        syncMmdTslMaterialState(material, materialState);
+        syncMmdTslMorphedMaterialState(material, materialState);
       }
     }
   }
@@ -531,7 +535,22 @@ function hasSelfShadowReceiver(mesh: THREE.SkinnedMesh): boolean {
   return false;
 }
 
-function syncOutlineMaterialState(
+/** syncMmdTslMaterialState plus the WebGL material-morph alphaTest rule (internal). */
+export function syncMmdTslMorphedMaterialState(material: THREE.Material, state: MaterialRuntimeState): void {
+  syncMmdTslMaterialState(material, state);
+  const restAlphaTest = material.userData.mmdRestAlphaTest as number | undefined;
+  if (restAlphaTest !== undefined) {
+    const metadata = material.userData.mmdMaterial;
+    material.alphaTest = mmdMorphedMaterialAlphaTest(
+      material.opacity,
+      metadata?.flags,
+      metadata?.transparencyMode,
+      restAlphaTest
+    );
+  }
+}
+
+export function syncOutlineMaterialState(
   material: THREE.Material,
   state: MaterialRuntimeState,
   metadata: TslOutlineMetadata
@@ -551,8 +570,11 @@ function syncOutlineMaterialState(
   }
   material.opacity = metadata.fallback ? material.opacity : alpha;
   material.transparent = true;
-  const suppressColor = alpha <= 0 &&
-    (metadata.flags?.groundShadow === true || metadata.flags?.selfShadowMap === true);
+  // Same gate as the WebGL outline sync: the body's diffuse alpha suppresses the edge.
+  const suppressColor = mmdMaterialSuppressesColorAtAlpha(
+    clampColor(state.diffuse[3]),
+    metadata.flags as MaterialFlags | undefined
+  );
   const runtimeVisible = !suppressColor &&
     (metadata.fallback === true || (state.edgeSize > 0 && alpha > 0));
   metadata.runtimeVisible = runtimeVisible;

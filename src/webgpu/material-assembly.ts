@@ -101,7 +101,8 @@ export function createMmdTslMaterialFromSource(
     ...metadata,
     flags: metadata.flags ? { ...metadata.flags } : undefined
   };
-  material.userData.mmdTslSourceRenderFlags = {
+  // Material-morph sources keep their load-time flags; the current ones may be mid-fade.
+  material.userData.mmdTslSourceRenderFlags = sourceMaterial.userData.mmdRestRenderFlags ?? {
     transparent: sourceMaterial.transparent,
     depthWrite: sourceMaterial.depthWrite
   };
@@ -118,6 +119,11 @@ export function createMmdTslMaterialFromSource(
   material.forceSinglePass = metadata.flags?.doubleSided === true && sourceMaterial.side === THREE.DoubleSide;
   material.alphaTest = sourceMaterial.alphaTest;
   syncMmdTslMaterialState(material, createMaterialRuntimeStateForSource(sourceMaterial, metadata, textures.sphereMap));
+  if (sourceMaterial.userData.mmdMaterialState) {
+    // Share the evaluated material-morph state object; the pipeline re-syncs it per frame.
+    material.userData.mmdMaterialState = sourceMaterial.userData.mmdMaterialState;
+    material.userData.mmdRestAlphaTest = sourceMaterial.userData.mmdRestAlphaTest ?? sourceMaterial.alphaTest;
+  }
   if (options.respectMaterialShadowFlags !== false && !mmdMaterialCastsShadow(metadata.flags)) {
     material.castShadowNode = TSL.Fn(() => {
       TSL.Discard();

@@ -156,7 +156,7 @@ function syncThreeMmdRuntimeToMeshInternal(
   }
 }
 
-function syncRenderOrderProxyMaterialState(
+export function syncRenderOrderProxyMaterialState(
   mesh: THREE.SkinnedMesh,
   materialStates: readonly MaterialRuntimeState[],
   fallbackIndex: number
@@ -174,11 +174,14 @@ function syncRenderOrderProxyMaterialState(
   const flags = material.userData.mmdMaterial?.flags;
   const suppressColor = mmdMaterialSuppressesColorAtAlpha(material.opacity, flags);
   const transparencyMode = material.userData.mmdMaterial?.transparencyMode;
+  const previousTransparent = material.transparent;
   material.visible = material.opacity > 0 || suppressColor;
   material.transparent = transparencyMode === "alphaBlend" || material.opacity < 1;
   material.colorWrite = false;
   material.depthWrite = false;
-  material.needsUpdate = true;
+  if (material.transparent !== previousTransparent) {
+    material.needsUpdate = true;
+  }
 }
 
 function syncRuntimeMorphWeights(mesh: THREE.SkinnedMesh, weights: Float32Array): void {

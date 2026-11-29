@@ -204,7 +204,10 @@ function attachMmdPmxOutlineExpansion(
   const previousProgramCacheKey = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     previousOnBeforeCompile(shader, renderer);
-    shader.uniforms.mmdOutlineWidth = { value: outlineWidth };
+    // A material morph may have changed the width before the first compile.
+    shader.uniforms.mmdOutlineWidth = {
+      value: material.userData.mmdOutlineMaterial?.outlineWidth ?? outlineWidth
+    };
     material.userData.mmdOutlineShader = shader;
     shader.vertexShader = shader.vertexShader.replace(
       "#include <common>",
@@ -491,54 +494,74 @@ export function syncMmdOutlineMaterialStates(
   materials: THREE.Material | THREE.Material[],
   states: readonly MaterialRuntimeState[]
 ): void {
-  const materialList = Array.isArray(materials) ? materials : [materials];
-  materialList.forEach((material, fallbackIndex) => {
-    const metadata = material.userData.mmdOutlineMaterial as
-      | {
-          sourceMaterialIndex?: number;
-          fallback?: boolean;
-          alphaCutout?: boolean;
-          edgeColor?: number[];
-          edgeSize?: number;
-          flags?: MaterialInfo["flags"];
-          outlineWidth?: number;
-        }
-      | undefined;
-    const materialIndex = metadata?.sourceMaterialIndex ?? fallbackIndex;
-    const state = states[materialIndex];
-    if (!state) {
-      return;
+  if (!Array.isArray(materials)) {
+    syncMmdOutlineMaterialState(materials, states, 0);
+    return;
+  }
+  for (let index = 0; index < materials.length; index += 1) {
+    syncMmdOutlineMaterialState(materials[index], states, index);
+  }
+}
+
+interface MmdOutlineMaterialMetadata {
+  sourceMaterialIndex?: number;
+  fallback?: boolean;
+  edgeColor?: number[];
+  edgeSize?: number;
+  flags?: MaterialInfo["flags"];
+  outlineWidth?: number;
+}
+
+function syncMmdOutlineMaterialState(
+  material: THREE.Material,
+  states: readonly MaterialRuntimeState[],
+  fallbackIndex: number
+): void {
+  let metadata = material.userData.mmdOutlineMaterial as MmdOutlineMaterialMetadata | undefined;
+  const state = states[metadata?.sourceMaterialIndex ?? fallbackIndex];
+  if (!state) {
+    return;
+  }
+  const alpha = clampColor(state.edgeColor[3]);
+  if ("color" in material && material.color instanceof THREE.Color) {
+    material.color.setRGB(
+      clampColor(state.edgeColor[0]),
+      clampColor(state.edgeColor[1]),
+      clampColor(state.edgeColor[2])
+    );
+  }
+  const fallback = !!metadata?.fallback;
+  const outlineWidth = mmdOutlineRuntimeWidth(state.edgeSize, fallback);
+  const suppressColor = mmdMaterialSuppressesColorAtAlpha(state.diffuse[3], metadata?.flags);
+  const previousTransparent = material.transparent;
+  material.opacity = fallback ? material.opacity : alpha;
+  material.transparent = true;
+  material.visible = !suppressColor && (fallback || (state.edgeSize > 0 && alpha > 0));
+  material.depthWrite = true;
+  material.polygonOffsetFactor = mmdOutlinePolygonOffsetFactor(outlineWidth);
+  if (!metadata) {
+    metadata = {};
+    material.userData.mmdOutlineMaterial = metadata;
+  }
+  if (metadata.edgeColor) {
+    for (let index = 0; index < 4; index += 1) {
+      metadata.edgeColor[index] = state.edgeColor[index];
     }
-    const alpha = clampColor(state.edgeColor[3]);
-    if ("color" in material && material.color instanceof THREE.Color) {
-      material.color.setRGB(
-        clampColor(state.edgeColor[0]),
-        clampColor(state.edgeColor[1]),
-        clampColor(state.edgeColor[2])
-      );
-    }
-    const outlineWidth = mmdOutlineRuntimeWidth(state.edgeSize, !!metadata?.fallback);
-    const suppressColor = mmdMaterialSuppressesColorAtAlpha(state.diffuse[3], metadata?.flags);
-    material.opacity = metadata?.fallback ? material.opacity : alpha;
-    material.transparent = true;
-    material.visible = !suppressColor && (!!metadata?.fallback || (state.edgeSize > 0 && alpha > 0));
-    material.depthWrite = true;
-    material.polygonOffsetFactor = mmdOutlinePolygonOffsetFactor(outlineWidth);
-    material.userData.mmdOutlineMaterial = {
-      ...(metadata ?? {}),
-      edgeColor: [...state.edgeColor],
-      edgeSize: state.edgeSize,
-      outlineWidth
-    };
-    const shader = material.userData.mmdOutlineShader as
-      | { uniforms?: Record<string, { value: unknown }> }
-      | undefined;
-    const outlineUniform = shader?.uniforms?.mmdOutlineWidth;
-    if (outlineUniform && typeof outlineUniform.value === "number") {
-      outlineUniform.value = outlineWidth;
-    }
+  } else {
+    metadata.edgeColor = [...state.edgeColor];
+  }
+  metadata.edgeSize = state.edgeSize;
+  metadata.outlineWidth = outlineWidth;
+  const shader = material.userData.mmdOutlineShader as
+    | { uniforms?: Record<string, { value: unknown }> }
+    | undefined;
+  const outlineUniform = shader?.uniforms?.mmdOutlineWidth;
+  if (outlineUniform && typeof outlineUniform.value === "number") {
+    outlineUniform.value = outlineWidth;
+  }
+  if (material.transparent !== previousTransparent) {
     material.needsUpdate = true;
-  });
+  }
 }
 
 function mmdOutlineRuntimeWidth(edgeSize: number, fallback: boolean): number {

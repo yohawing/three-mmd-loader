@@ -12,6 +12,33 @@ export const MMD_TSL_DEFAULT_TOON_COORD_OFFSET = 0.45;
 
 const defaultLightDirection = new THREE.Vector3(0.5, 1.0, 0.5).normalize();
 
+// Add-type material morph texture factors (identity (0,0,0,0)). Kept off the public
+// MmdTslMaterialUniforms interface and keyed by its instance instead.
+interface MmdTslTextureAddFactors {
+  readonly texture: THREE.Vector4;
+  readonly sphere: THREE.Vector4;
+  readonly toon: THREE.Vector4;
+}
+const textureAddFactorsByUniforms = new WeakMap<MmdTslMaterialUniforms, MmdTslTextureAddFactors>();
+
+function textureAddFactorsFor(uniforms: MmdTslMaterialUniforms): MmdTslTextureAddFactors {
+  let factors = textureAddFactorsByUniforms.get(uniforms);
+  if (!factors) {
+    factors = {
+      texture: new THREE.Vector4(0, 0, 0, 0),
+      sphere: new THREE.Vector4(0, 0, 0, 0),
+      toon: new THREE.Vector4(0, 0, 0, 0)
+    };
+    textureAddFactorsByUniforms.set(uniforms, factors);
+  }
+  return factors;
+}
+
+/** saba mmd.frag ComputeTexAddFactor; f = (0,0,0,0) is the identity on [0, 1]. */
+function applyTextureAddFactor(color: THREE.Node<"vec3">, factor: THREE.Node<"vec4">): THREE.Node<"vec3"> {
+  return TSL.clamp(color.add(color.sub(1).mul(factor.a)), 0, 1).add(factor.rgb) as THREE.Node<"vec3">;
+}
+
 interface MmdTslSourceRenderFlags {
   readonly transparent: boolean;
   readonly depthWrite: boolean;
@@ -101,11 +128,18 @@ export function createMmdTslToonMaterial(options: MmdTslMaterialCoreOptions = {}
   const material = new MmdTslToonNodeMaterial({ color: 0xffffff });
   const uniforms = createMmdTslMaterialUniforms(options);
   material.userData.mmdTslMaterialUniforms = uniforms;
-  material.colorNode = createMmdTslBaseColorNode({ ...options, uniforms });
+  const nodes = createMmdTslColorNodes({ ...options, uniforms });
+  material.colorNode = nodes.color;
+  type ScalarNode = { mul(node: THREE.Node): ScalarNode };
+  let opacity: ScalarNode | undefined;
   if (options.diffuseMap) {
-    material.opacityNode = (TSL.materialOpacity as unknown as {
-      mul(node: THREE.Node): THREE.Node;
-    }).mul(TSL.texture(options.diffuseMap).sample(TSL.uv()).a);
+    opacity = (TSL.materialOpacity as unknown as ScalarNode).mul(TSL.texture(options.diffuseMap).sample(TSL.uv()).a);
+  }
+  if (nodes.sphereAlpha) {
+    opacity = (opacity ?? (TSL.materialOpacity as unknown as ScalarNode)).mul(nodes.sphereAlpha);
+  }
+  if (opacity) {
+    material.opacityNode = opacity as unknown as THREE.Node;
   }
   material.positionNode = TSL.positionLocal;
   material.castShadowNode = TSL.vec4(1, 1, 1, 1);
@@ -127,12 +161,19 @@ function applySphereComposite(
   base: THREE.Node<"vec3">,
   sphereMode: MmdTslMaterialCoreOptions["sphereMode"],
   compositeSphere: THREE.Node<"vec3">,
-  sphereTextureFactor: THREE.Node<"vec4">
+  sphereTextureFactor: THREE.Node<"vec4">,
+  sphereTextureAddFactor: THREE.Node<"vec4">
 ): THREE.Node<"vec3"> {
   return sphereMode === "multiply"
-    ? base.mul(TSL.mix(TSL.vec3(1, 1, 1), compositeSphere.mul(sphereTextureFactor.rgb), sphereTextureFactor.a))
+    ? base.mul(applyTextureAddFactor(
+        TSL.mix(TSL.vec3(1, 1, 1), compositeSphere.mul(sphereTextureFactor.rgb), sphereTextureFactor.a),
+        sphereTextureAddFactor
+      ))
     : sphereMode === "add"
-      ? base.add(compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a))
+      ? base.add(applyTextureAddFactor(
+          compositeSphere.mul(sphereTextureFactor.rgb).mul(sphereTextureFactor.a),
+          sphereTextureAddFactor
+        ))
       : sphereMode === "subTexture"
         ? TSL.mix(base, compositeSphere, sphereTextureFactor.a)
         : base;
@@ -142,6 +183,12 @@ function applySphereComposite(
 export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   readonly uniforms?: MmdTslMaterialUniforms;
 } = {}) {
+  return createMmdTslColorNodes(options).color;
+}
+
+function createMmdTslColorNodes(options: MmdTslMaterialCoreOptions & {
+  readonly uniforms?: MmdTslMaterialUniforms;
+}) {
   const uniforms = options.uniforms ?? createMmdTslMaterialUniforms(options);
   const diffuse = TSL.uniform(uniforms.diffuse);
   const ambient = TSL.uniform(uniforms.ambient);
@@ -152,6 +199,10 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   const textureFactor = TSL.uniform(uniforms.textureFactor);
   const sphereTextureFactor = TSL.uniform(uniforms.sphereTextureFactor);
   const toonTextureFactor = TSL.uniform(uniforms.toonTextureFactor);
+  const addFactors = textureAddFactorsFor(uniforms);
+  const textureAddFactor = TSL.uniform(addFactors.texture);
+  const sphereTextureAddFactor = TSL.uniform(addFactors.sphere);
+  const toonTextureAddFactor = TSL.uniform(addFactors.toon);
   const lightDirectionNode = TSL.uniform(uniforms.lightDirection);
   const cameraViewMatrix = TSL.cameraViewMatrix as unknown as {
     transformDirection(direction: THREE.Node<"vec3">): THREE.Node<"vec3">;
@@ -171,16 +222,21 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
     0,
     1
   );
-  const textureMul = TSL.mix(TSL.vec3(1, 1, 1), textureFactor.rgb, textureFactor.a);
   const sampledToon = options.toonMap
     ? TSL.texture(options.toonMap).sample(TSL.vec2(0, toonCoordinate)).rgb
     : TSL.vec3(1, 1, 1);
-  const toonMul = TSL.mix(TSL.vec3(1, 1, 1), sampledToon.mul(toonTextureFactor.rgb), toonTextureFactor.a);
+  // Texture factors only apply to a real sample (GLSL USE_MAP / USE_GRADIENTMAP /
+  // sphere hook); a white placeholder must not be tinted by a materialIndex -1 morph.
+  const toonMul = options.toonMap
+    ? applyTextureAddFactor(
+        TSL.mix(TSL.vec3(1, 1, 1), sampledToon.mul(toonTextureFactor.rgb), toonTextureFactor.a),
+        toonTextureAddFactor
+      )
+    : TSL.vec3(1, 1, 1);
   // Match MMD's top-down image coordinates and the WebGL sphere-map path.
   const sphereUv = mmdNormal.xy.mul(TSL.vec2(0.5, -0.5)).add(TSL.vec2(0.5, 0.5));
-  const sampledSphere = options.sphereMap
-    ? TSL.texture(options.sphereMap).sample(sphereUv).rgb
-    : TSL.vec3(1, 1, 1);
+  const sphereTexel = options.sphereMap ? TSL.texture(options.sphereMap).sample(sphereUv) : undefined;
+  const sampledSphere = sphereTexel ? sphereTexel.rgb : TSL.vec3(1, 1, 1);
   const diffuseTexture = options.diffuseMap
     ? TSL.texture(options.diffuseMap).sample(TSL.uv()).rgb
     : TSL.vec3(1, 1, 1);
@@ -199,9 +255,23 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   const litBase = options.toonMap
     ? TSL.clamp(diffuse.mul(lightColor).add(ambient), 0, 1)
     : TSL.clamp(ambient.add(lambert.mul(diffuse).mul(lightColor)), 0, 1);
-  const baseComposite = litBase.mul(compositeDiffuseTexture).mul(textureMul);
+  // saba/GLSL order: mix(1, sample * mul.rgb, mul.a), then the add factor.
+  const texturedDiffuse = options.diffuseMap
+    ? applyTextureAddFactor(
+        TSL.mix(TSL.vec3(1, 1, 1), compositeDiffuseTexture.mul(textureFactor.rgb), textureFactor.a),
+        textureAddFactor
+      )
+    : TSL.vec3(1, 1, 1);
+  const sphereMode = options.sphereMap ? options.sphereMode : "none";
+  // nanoem model_color.hlsl: multiply and add sphere modes also scale alpha by the
+  // sphere texel alpha. Highlight spheres (white RGB, shape in alpha, black where
+  // alpha is 0) would otherwise darken the surface instead of fading out.
+  const sphereAlpha = sphereTexel && (sphereMode === "multiply" || sphereMode === "add")
+    ? sphereTexel.a
+    : undefined;
+  const baseComposite = litBase.mul(texturedDiffuse);
   // MMD grades the complete base + sphere contribution with the toon ramp.
-  const sphereComposite = applySphereComposite(baseComposite, options.sphereMode, compositeSphere, sphereTextureFactor).mul(toonMul);
+  const sphereComposite = applySphereComposite(baseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor).mul(toonMul);
   const specularGate = specularPower.greaterThan(0).select(1, 0);
   // pow(0, 0) is undefined on GPU backends; multiplying NaN by a zero gate
   // still poisons the color of materials with specular disabled.
@@ -219,7 +289,7 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
     ? gammaComposite as ReturnType<typeof TSL.vec3>
     : TSL.sRGBTransferEOTF(gammaComposite) as ReturnType<typeof TSL.vec3>;
   if (!options.dedicatedShadowVisibilityNode) {
-    return legacyColor;
+    return { color: legacyColor, sphereAlpha };
   }
 
   // Native WebGPU's dedicated pass reproduces the real MMD 9.32 shader contract
@@ -251,16 +321,16 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   // needed here; (0, 0) is already correct.
   // Non-toon receivers use the ambient chain below instead of a toon tint.
   const dedicatedSelfShadowToon = options.toonMap
-    ? TSL.mix(
+    ? applyTextureAddFactor(TSL.mix(
         TSL.vec3(1, 1, 1),
         TSL.texture(options.toonMap).sample(TSL.vec2(0, 0)).rgb.mul(toonTextureFactor.rgb),
         toonTextureFactor.a
-      )
+      ), toonTextureAddFactor)
     : TSL.uniform(uniforms.shadowTint);
-  const dedicatedBaseComposite = litBase.mul(compositeDiffuseTexture).mul(textureMul);
+  const dedicatedBaseComposite = litBase.mul(texturedDiffuse);
   // litColor without specular (§10.2's "litColor(スペキュラ抜き)"), shared by both
   // chains of the dual-lerp.
-  const dedicatedLitNoSpec = applySphereComposite(dedicatedBaseComposite, options.sphereMode, compositeSphere, sphereTextureFactor);
+  const dedicatedLitNoSpec = applySphereComposite(dedicatedBaseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor);
   // Specular is gated by the same combined visibility unconditionally (no
   // `< 0.999` ternary): §10.2 "スペキュラは影とN.L勾配の両方で減衰する".
   const dedicatedSpecularComposite = TSL.pow(
@@ -273,7 +343,7 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
     .mul(specularGate);
   const dedicatedShadowColor = options.toonMap
     ? dedicatedLitNoSpec.mul(dedicatedSelfShadowToon)
-    : applySphereComposite(TSL.clamp(ambient, 0, 1).mul(compositeDiffuseTexture).mul(textureMul), options.sphereMode, compositeSphere, sphereTextureFactor);
+    : applySphereComposite(TSL.clamp(ambient, 0, 1).mul(texturedDiffuse), sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor);
   // Specular is added AFTER the lerp, not folded into the "fully lit" chain before it:
   // apitrace's else-branch does `mul r1.xyz, r1, r3.x` (the base lerp by vis) then
   // `mad r0.xyz, r4, r2, r1` (add specular*vis once). Multiplying specular into
@@ -287,7 +357,10 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   const dedicatedColor = options.legacySrgbFramebuffer === true
     ? dedicatedGammaComposite as ReturnType<typeof TSL.vec3>
     : TSL.sRGBTransferEOTF(dedicatedGammaComposite) as ReturnType<typeof TSL.vec3>;
-  return TSL.mix(legacyColor, dedicatedColor, uniforms.dedicatedShadowEnabled) as ReturnType<typeof TSL.vec3>;
+  return {
+    color: TSL.mix(legacyColor, dedicatedColor, uniforms.dedicatedShadowEnabled) as ReturnType<typeof TSL.vec3>,
+    sphereAlpha
+  };
 }
 
 /** @experimental */
@@ -321,6 +394,10 @@ export function syncMmdTslMaterialState(
     state.toonTextureFactor[2],
     state.toonTextureFactor[3]
   );
+  const addFactors = textureAddFactorsFor(uniforms);
+  setAddFactor(addFactors.texture, state.textureAddFactor);
+  setAddFactor(addFactors.sphere, state.sphereTextureAddFactor);
+  setAddFactor(addFactors.toon, state.toonTextureAddFactor);
   const previousVisible = material.visible;
   const previousColorWrite = material.colorWrite;
   const previousTransparent = material.transparent;
@@ -374,6 +451,14 @@ function createMmdTslMaterialUniforms(options: MmdTslMaterialCoreOptions): MmdTs
     toonTextureFactor: vector4FromTuple(options.toonTextureFactor ?? [1, 1, 1, 1]),
     dedicatedShadowEnabled: TSL.uniform(0, "float") as unknown as ReturnType<typeof TSL.float> & { value: number }
   };
+}
+
+function setAddFactor(target: THREE.Vector4, value: readonly number[] | undefined): void {
+  if (value) {
+    target.set(value[0], value[1], value[2], value[3]);
+  } else {
+    target.set(0, 0, 0, 0);
+  }
 }
 
 function vectorFromTuple(value: readonly [number, number, number]): THREE.Vector3 {

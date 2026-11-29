@@ -106,6 +106,27 @@ export function mmdTransparencyModeAlphaTest(
   return transparencyMode === "alphaBlend" ? MMD_ALPHA_ZERO_DISCARD_THRESHOLD : 0;
 }
 
+/**
+ * alphaTest while a material morph drives diffuse alpha: no discard once color is
+ * suppressed (alpha 0 + shadow flags keeps writing depth), the zero-alpha discard
+ * while an opaque material is blended, otherwise the load-time value. A rest of 0
+ * means the material was suppressed at load, so fading it in uses its mode's cutoff.
+ */
+export function mmdMorphedMaterialAlphaTest(
+  alpha: number,
+  flags: MaterialFlags | undefined,
+  transparencyMode: MmdMaterialTransparencyMode | undefined,
+  restAlphaTest: number
+): number {
+  if (mmdMaterialSuppressesColorAtAlpha(alpha, flags)) {
+    return 0;
+  }
+  if (alpha < 1 && transparencyMode === "opaque") {
+    return mmdTransparencyModeAlphaTest("alphaBlend");
+  }
+  return restAlphaTest > 0 ? restAlphaTest : mmdTransparencyModeAlphaTest(transparencyMode ?? "opaque");
+}
+
 export function mmdMaterialTransparencyMode(
   material: MaterialInfo,
   _hasDiffuseTexture: boolean,
