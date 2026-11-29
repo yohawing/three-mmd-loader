@@ -19,7 +19,7 @@ description: パッケージのバージョン範囲と描画経路の条件で�
 | TSL / WebGPU | `three/webgpu`と`WebGPURenderer` | ネイティブWebGPUの利用可否、GPUのバッファ制限、TSL APIの互換性 |
 | TSL / WebGL | 低水準のTSLマテリアルAPIを使う独自構成 | `createMmdTslPipeline()`は非対応で、ネイティブWebGPUを要求 |
 
-TSLのボーン数上限はデバイスのuniform buffer制限に依存し、通常のWebGL経路で使われるボーンテクスチャとは仕組みが異なります。上限を超えたモデルは通常の`WebGLRenderer`経路へ切り替えてください。詳しくは[WebGPU / TSL](/guides/webgpu)を参照してください。
+TSLのボーン数上限はThree.jsのバージョンとデバイスの制限に依存します。r186以降のネイティブWebGPUでは、uniform bufferに収まらないスケルトンを、デバイスの上限内のボーンテクスチャで描画できます。詳しくは[WebGPU / TSL](/guides/webgpu)を参照してください。
 
 ブラウザーで使うJS・WASMはHTTPで配信してください。WebGPUや共有メモリはブラウザーのセキュリティー条件（HTTPSや`crossOriginIsolated`など）にも依存するため、実際の配信先で機能検出と初期化結果を確かめます。SSR環境では、モデル表示とブラウザー用Bulletの初期化をクライアント側へ置いてください。
 

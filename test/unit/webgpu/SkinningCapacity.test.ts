@@ -1,5 +1,5 @@
 import * as THREE from "three/webgpu";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { validateMmdTslSkinningCapacity } from "../../../src/webgpu/skinning-capacity.js";
 
 function meshWithBones(count: number): THREE.SkinnedMesh {
@@ -8,9 +8,9 @@ function meshWithBones(count: number): THREE.SkinnedMesh {
   return mesh;
 }
 
-function rendererWithLimit(bytes: number, webgpu: boolean): THREE.WebGPURenderer {
+function rendererWithLimit(bytes: number, webgpu: boolean, maxTextureDimension2D?: number): THREE.WebGPURenderer {
   return {
-    backend: { isWebGPUBackend: webgpu, device: { limits: { maxUniformBufferBindingSize: bytes } } },
+    backend: { isWebGPUBackend: webgpu, device: { limits: { maxUniformBufferBindingSize: bytes, maxTextureDimension2D } } },
     getContext: () => ({ MAX_UNIFORM_BLOCK_SIZE: 35376, getParameter: () => bytes })
   } as unknown as THREE.WebGPURenderer;
 }
@@ -34,5 +34,24 @@ describe("TSL skinning capacity", () => {
   it("reports an unavailable device limit before attempting shader compilation", () => {
     expect(() => validateMmdTslSkinningCapacity(meshWithBones(1), rendererWithLimit(0, true)))
       .toThrow(/Initialize the renderer/);
+  });
+
+  it.each(["186", "187"])("admits fitting bone textures on r%s without allocating them", async (revision) => {
+    vi.resetModules();
+    vi.doMock("three/webgpu", () => ({ REVISION: revision }));
+    try {
+      const { validateMmdTslSkinningCapacity: validate } = await import("../../../src/webgpu/skinning-capacity.js");
+      const mesh = meshWithBones(1182);
+      expect(() => validate(mesh, rendererWithLimit(65536, true, 72))).not.toThrow();
+      expect(mesh.skeleton.boneTexture).toBeNull();
+      const smallerTexture = rendererWithLimit(65536, true, 71);
+      expect(() => validate(meshWithBones(1156), smallerTexture)).not.toThrow();
+      expect(() => validate(meshWithBones(1157), smallerTexture)).toThrow(/1157 bones.*1156/);
+      expect(() => validate(mesh, rendererWithLimit(65536, true))).toThrow(/1182 bones.*1024/);
+      expect(() => validate(mesh, rendererWithLimit(65536, false, 72))).toThrow(/1182 bones.*1024/);
+    } finally {
+      vi.doUnmock("three/webgpu");
+      vi.resetModules();
+    }
   });
 });

@@ -1105,6 +1105,28 @@ export function generateMinimalPmx() {
   });
 }
 
+export function generateBoneCapacityPmx(boneCount) {
+  if (!Number.isSafeInteger(boneCount) || boneCount < 1) {
+    throw new RangeError("Expected a positive bone count");
+  }
+  const bones = Array.from({ length: boneCount }, (_, index) => {
+    const name = index === boneCount - 1 ? "moving" : `bone${index}`;
+    return bone(name, name, [0, 0, 0], index === 0 ? -1 : 0);
+  });
+  return generatePmx({
+    name: "Bone capacity probe",
+    englishName: "Bone capacity probe",
+    comment: "One quad weighted to the final bone",
+    englishComment: "Redistribution-safe bone texture fixture",
+    bones,
+    morphs: false,
+    geometry: singleBoneQuadGeometry(boneCount - 1),
+    materials: [{ ...defaultMaterial(), faceVertexCount: 6 }],
+    textures: [],
+    indexSizes: { ...defaultIndexSizes(), bone: 4 }
+  });
+}
+
 export function generateRestPosePmx(caseId) {
   const restCase = REST_POSE_CASES[caseId];
   if (!restCase) {
