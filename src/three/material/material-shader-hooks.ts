@@ -141,7 +141,13 @@ const MMD_OPAQUE_FRAGMENT = [
   "    vec2 ywMmdSphereUv = vec2( vMmdNormal.x * 0.5 + 0.5, 0.5 - vMmdNormal.y * 0.5 );",
   // Sphere texture is configured SRGBColorSpace, so texture2D returns linear; re-encode
   // to gamma for the MMD (gamma-space) composite.
-  "    vec3 ywMmdSphere = ywMmdLinearToGamma( texture2D( mmdSphereMap, ywMmdSphereUv ).rgb );",
+  "    vec4 ywMmdSphereTexel = texture2D( mmdSphereMap, ywMmdSphereUv );",
+  "    vec3 ywMmdSphere = ywMmdLinearToGamma( ywMmdSphereTexel.rgb );",
+  // nanoem model_color.hlsl: multiply and add modes also scale alpha by the sphere
+  // texel alpha, so alpha-shaped highlight spheres fade out instead of darkening.
+  "    #if MMD_SPHERE_MODE == 1 || MMD_SPHERE_MODE == 2",
+  "      diffuseColor.a *= ywMmdSphereTexel.a;",
+  "    #endif",
   "    #if MMD_SPHERE_MODE == 1",
   "      ywMmdBase *= ywMmdApplyAddFactor( ywMmdApplyMul( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );",
   "    #elif MMD_SPHERE_MODE == 2",

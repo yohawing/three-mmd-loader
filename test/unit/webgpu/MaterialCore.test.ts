@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 
+import * as THREE from "three";
 import * as TSL from "three/tsl";
 import { describe, expect, it } from "vitest";
 
@@ -199,6 +200,14 @@ describe("TSL material core", () => {
     const uniforms = material.userData.mmdTslMaterialUniforms;
     expect(uniforms.dedicatedShadowEnabled.value).toBe(0);
     expect(material.colorNode).toBeDefined();
+  });
+
+  it("scales opacity by the sphere texel alpha only for multiply and add spheres", () => {
+    const sphereMap = new THREE.Texture();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "multiply" }).opacityNode).toBeTruthy();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "add" }).opacityNode).toBeTruthy();
+    expect(createMmdTslToonMaterial({ sphereMap, sphereMode: "subTexture" }).opacityNode).toBeFalsy();
+    expect(createMmdTslToonMaterial({ sphereMode: "multiply" }).opacityNode).toBeFalsy();
   });
 
   it("uses the same top-down sphere image coordinates as WebGL", async () => {

@@ -128,11 +128,18 @@ export function createMmdTslToonMaterial(options: MmdTslMaterialCoreOptions = {}
   const material = new MmdTslToonNodeMaterial({ color: 0xffffff });
   const uniforms = createMmdTslMaterialUniforms(options);
   material.userData.mmdTslMaterialUniforms = uniforms;
-  material.colorNode = createMmdTslBaseColorNode({ ...options, uniforms });
+  const nodes = createMmdTslColorNodes({ ...options, uniforms });
+  material.colorNode = nodes.color;
+  type ScalarNode = { mul(node: THREE.Node): ScalarNode };
+  let opacity: ScalarNode | undefined;
   if (options.diffuseMap) {
-    material.opacityNode = (TSL.materialOpacity as unknown as {
-      mul(node: THREE.Node): THREE.Node;
-    }).mul(TSL.texture(options.diffuseMap).sample(TSL.uv()).a);
+    opacity = (TSL.materialOpacity as unknown as ScalarNode).mul(TSL.texture(options.diffuseMap).sample(TSL.uv()).a);
+  }
+  if (nodes.sphereAlpha) {
+    opacity = (opacity ?? (TSL.materialOpacity as unknown as ScalarNode)).mul(nodes.sphereAlpha);
+  }
+  if (opacity) {
+    material.opacityNode = opacity as unknown as THREE.Node;
   }
   material.positionNode = TSL.positionLocal;
   material.castShadowNode = TSL.vec4(1, 1, 1, 1);
@@ -176,6 +183,12 @@ function applySphereComposite(
 export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   readonly uniforms?: MmdTslMaterialUniforms;
 } = {}) {
+  return createMmdTslColorNodes(options).color;
+}
+
+function createMmdTslColorNodes(options: MmdTslMaterialCoreOptions & {
+  readonly uniforms?: MmdTslMaterialUniforms;
+}) {
   const uniforms = options.uniforms ?? createMmdTslMaterialUniforms(options);
   const diffuse = TSL.uniform(uniforms.diffuse);
   const ambient = TSL.uniform(uniforms.ambient);
@@ -222,9 +235,8 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
     : TSL.vec3(1, 1, 1);
   // Match MMD's top-down image coordinates and the WebGL sphere-map path.
   const sphereUv = mmdNormal.xy.mul(TSL.vec2(0.5, -0.5)).add(TSL.vec2(0.5, 0.5));
-  const sampledSphere = options.sphereMap
-    ? TSL.texture(options.sphereMap).sample(sphereUv).rgb
-    : TSL.vec3(1, 1, 1);
+  const sphereTexel = options.sphereMap ? TSL.texture(options.sphereMap).sample(sphereUv) : undefined;
+  const sampledSphere = sphereTexel ? sphereTexel.rgb : TSL.vec3(1, 1, 1);
   const diffuseTexture = options.diffuseMap
     ? TSL.texture(options.diffuseMap).sample(TSL.uv()).rgb
     : TSL.vec3(1, 1, 1);
@@ -251,6 +263,12 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
       )
     : TSL.vec3(1, 1, 1);
   const sphereMode = options.sphereMap ? options.sphereMode : "none";
+  // nanoem model_color.hlsl: multiply and add sphere modes also scale alpha by the
+  // sphere texel alpha. Highlight spheres (white RGB, shape in alpha, black where
+  // alpha is 0) would otherwise darken the surface instead of fading out.
+  const sphereAlpha = sphereTexel && (sphereMode === "multiply" || sphereMode === "add")
+    ? sphereTexel.a
+    : undefined;
   const baseComposite = litBase.mul(texturedDiffuse);
   // MMD grades the complete base + sphere contribution with the toon ramp.
   const sphereComposite = applySphereComposite(baseComposite, sphereMode, compositeSphere, sphereTextureFactor, sphereTextureAddFactor).mul(toonMul);
@@ -271,7 +289,7 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
     ? gammaComposite as ReturnType<typeof TSL.vec3>
     : TSL.sRGBTransferEOTF(gammaComposite) as ReturnType<typeof TSL.vec3>;
   if (!options.dedicatedShadowVisibilityNode) {
-    return legacyColor;
+    return { color: legacyColor, sphereAlpha };
   }
 
   // Native WebGPU's dedicated pass reproduces the real MMD 9.32 shader contract
@@ -339,7 +357,10 @@ export function createMmdTslBaseColorNode(options: MmdTslMaterialCoreOptions & {
   const dedicatedColor = options.legacySrgbFramebuffer === true
     ? dedicatedGammaComposite as ReturnType<typeof TSL.vec3>
     : TSL.sRGBTransferEOTF(dedicatedGammaComposite) as ReturnType<typeof TSL.vec3>;
-  return TSL.mix(legacyColor, dedicatedColor, uniforms.dedicatedShadowEnabled) as ReturnType<typeof TSL.vec3>;
+  return {
+    color: TSL.mix(legacyColor, dedicatedColor, uniforms.dedicatedShadowEnabled) as ReturnType<typeof TSL.vec3>,
+    sphereAlpha
+  };
 }
 
 /** @experimental */

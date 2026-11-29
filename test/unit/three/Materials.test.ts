@@ -1197,6 +1197,19 @@ describe("Three.js MMD materials", () => {
     );
   });
 
+  it("scales diffuse alpha by the sphere texel alpha for multiply and add spheres", () => {
+    const material = new THREE.MeshToonMaterial();
+    attachMmdMaterialFactors(material);
+    attachMmdSphereTexture(material, "multiply", new THREE.Texture());
+    const shader = createMmdShaderScaffold();
+    material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+    const source = shader.fragmentShader;
+    expect(source).toContain("#define MMD_SPHERE_MODE 1");
+    const guard = source.indexOf("#if MMD_SPHERE_MODE == 1 || MMD_SPHERE_MODE == 2");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(source.indexOf("diffuseColor.a *= ywMmdSphereTexel.a;")).toBeGreaterThan(guard);
+  });
+
   it("uses sphere morph alpha as additive sphere weight instead of adding identity", () => {
     const material = new THREE.MeshToonMaterial();
     attachMmdMaterialFactors(material);
