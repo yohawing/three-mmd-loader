@@ -65,8 +65,8 @@ export function runMaterialShadingProbe() {
   const sphere = texture([[64, 32, 16]]);
   check("default MMD light direction illuminates a forward normal", { diffuse: [0.6, 0.6, 0.6], light: null }, [38, 38, 38]);
   const doubleSphere = shader => shader.replace(
-    "ywMmdBase += ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor );",
-    "ywMmdBase += ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ) * 2.0;"
+    "ywMmdBase += ywMmdApplyAddFactor( ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor );",
+    "ywMmdBase += ywMmdApplyAddFactor( ywMmdApplyAdd( ywMmdSphere, mmdSphereFactor ), mmdSphereAddFactor ) * 2.0;"
   );
   check("additive sphere has unit weight", { sphere, ambient: [0.1, 0.2, 0.3] }, [90, 83, 93], doubleSphere);
   const toon = texture([[128, 128, 128]]);
