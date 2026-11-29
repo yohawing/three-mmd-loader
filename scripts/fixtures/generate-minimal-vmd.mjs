@@ -272,6 +272,20 @@ export const APPEND_VMD_CASES = {
     boneFrames: [
       { boneName: "appendSource", frame: 0, quaternion: rotZ(90) }
     ]
+  },
+  "translate-append-source": {
+    modelName: "appendTranslate",
+    boneFrames: [
+      { boneName: "pivot", translation: [2, 0, 0], quaternion: rotZ(90) },
+      { boneName: "appendSource", translation: [4, 0, 2], quaternion: rotZ(0) },
+      { boneName: "link", translation: [0, 3, 4], quaternion: rotZ(0) },
+      // The animated goal stays one unit above the link after its grants.
+      { boneName: "goal", translation: [2, 3.5, 5.5], quaternion: rotZ(0) }
+    ].flatMap(peak => {
+      const neutral = { boneName: peak.boneName, quaternion: rotZ(0) };
+      return [neutral, { ...peak, frame: 1 }, { ...neutral, frame: 2 }];
+    }),
+    morphFrames: [0, 1, 2].map(frame => ({ morphName: "boneMove", frame, weight: frame === 1 ? 0.5 : 0 }))
   }
 };
 
