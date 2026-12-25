@@ -27,8 +27,8 @@ it.each([false, true])(
       model.root.scale.set(1.2, 1.5, 1.3);
       const [x, y, z] = before.position;
       const [ax, ay, az] = rig.getPose("左腕").position;
-      rig.setArmIK("左", { target: [x - 0.1, y, z] });
-      rig.setArmIK("左", { target: [x - 0.4, y + 0.3, z - 0.5], pole: [ax, ay - 2, az - 2], wrist: "keep" });
+      rig.setArmIK("left", { target: [x - 0.1, y, z] });
+      rig.setArmIK("left", { target: [x - 0.4, y + 0.3, z - 0.5], pole: [ax, ay - 2, az - 2], wrist: "keep" });
       await update();
       const result = rig.getPose("左手首");
       expect(result.position[0]).toBeCloseTo(x - 0.4, 4);
@@ -67,7 +67,7 @@ it("replaces FK edits, preserves timed layers and leaves the last valid edit int
     model.layers.add({ from: 0, to: 1, bones: { [name]: { translate: [0, 0, 1] } } });
     expect(() => rig.rotate("missing", [0, 0, 0])).toThrow(/missing/);
     expect(() => (rig.weight = 2)).toThrow();
-    expect(() => rig.setArmIK("右", { target: [0, 0, 0] })).toThrow();
+    expect(() => rig.setArmIK("right", { target: [0, 0, 0] })).toThrow();
     const edited = sample();
     expect(edited.position[2]).toBeCloseTo(initial.position[2] + 1);
     expect(edited.rotation[0]).toBeCloseTo(Math.sin(Math.PI / 12));
@@ -107,9 +107,9 @@ it.each([false, true])(
       await update();
       const original = point("左中指先");
       for (const side of sides) {
-        rig.setArmIK(side, {
+        rig.setArmIK(side === "左" ? "left" : "right", {
           target: [side === "左" ? 2 : -2, 16, -2],
-          hand: { palmToward: "頭", fingersToward: "上" }
+          hand: { palmToward: { bone: "頭" }, fingersToward: "up" }
         });
       }
       await update();
@@ -128,22 +128,33 @@ it.each([false, true])(
       }
       const leftWidth = width("左"),
         rightWidth = width("右");
-      for (const side of sides) rig.adjustWrist(side, { tilt: 20 });
+      for (const side of sides) rig.adjustWrist(side === "左" ? "left" : "right", { tilt: 20 });
       await update();
       expect(fingers("左").dot(leftWidth)).toBeGreaterThan(0.25);
       expect(fingers("右").dot(rightWidth)).toBeGreaterThan(0.25);
-      rig.adjustWrist("左", { twist: 90 });
+      rig.adjustWrist("left", { twist: 90 });
       await update();
       expect(fingers("左").y).toBeCloseTo(1, 5);
       expect(Math.abs(width("左").dot(leftWidth))).toBeLessThan(0.1);
       expect(() =>
-        rig.setArmIK("左", { target: [1, 2, 3], hand: { palmToward: "上", fingersToward: "下" } })
+        rig.setArmIK("left", { target: [1, 2, 3], hand: { palmToward: "up", fingersToward: "down" } })
       ).toThrow(/nonparallel/);
-      rig.adjustWrist("左", { bend: 15 });
+      for (const invalid of ["upp", "頭", "toString", { bone: 1 }, [0, 0, 0]]) {
+        expect(() =>
+          rig.setArmIK("left", {
+            target: [1, 2, 3],
+            // @ts-expect-error Simulate untyped JSON input.
+            hand: { palmToward: invalid, fingersToward: "up" }
+          })
+        ).toThrow(/hand direction/);
+      }
+      // @ts-expect-error Only English side names are accepted.
+      expect(() => rig.adjustWrist("左", {})).toThrow(/left or right/);
+      rig.adjustWrist("left", { bend: 15 });
       await update();
       const towardHead = point("頭").sub(point("左手首")).setY(0).normalize();
       expect(fingers("左").dot(towardHead)).toBeCloseTo(Math.sin(Math.PI / 12), 4);
-      rig.setArmIK("左", {
+      rig.setArmIK("left", {
         target: [2, 16, -2],
         hand: { palmToward: [0, 0, -1], fingersToward: [1, 1, 0] }
       });
@@ -158,7 +169,7 @@ it.each([false, true])(
       await update();
       expect(point("左中指先").distanceTo(original)).toBeLessThan(1e-5);
       rig.clear();
-      rig.adjustWrist("左", { bend: 25 });
+      rig.adjustWrist("left", { bend: 25 });
       await update();
       expect(point("左中指先").distanceTo(original)).toBeGreaterThan(0.1);
       rig.clear();

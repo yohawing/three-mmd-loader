@@ -71,7 +71,7 @@ try {
       center.z *= -1;
       center.y -= 1.65;
       const camera = new THREE.PerspectiveCamera(32, 640 / 720, 0.1, 200);
-      for (const angle of [yaw, yaw + (arms["右"] ? -1 : 1)]) {
+      for (const angle of [yaw, yaw + (arms.right ? -1 : 1)]) {
         camera.position.set(-18 * Math.sin(angle), 1, -18 * Math.cos(angle)).add(center);
         camera.lookAt(center);
         renderer.render(scene, camera);

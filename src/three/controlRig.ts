@@ -4,25 +4,31 @@ import type { MmdAnimationLayerOptions } from "./animationLayers.js";
 
 type XYZ = readonly [number, number, number];
 
-type Side = "左" | "右";
-type Direction = string | XYZ;
+type ArmSide = "left" | "right";
+const axes = {
+  up: [0, 1, 0],
+  down: [0, -1, 0],
+  left: [1, 0, 0],
+  right: [-1, 0, 0],
+  forward: [0, 0, -1],
+  back: [0, 0, 1]
+} as const;
+type HandDirection = keyof typeof axes | XYZ | { bone: string };
 type WristAngles = { bend?: number; tilt?: number; twist?: number };
-type Hand = WristAngles & { palmToward: Direction; fingersToward: Direction };
-const axes = new Map<string, XYZ>([
-  ["上", [0, 1, 0]],
-  ["下", [0, -1, 0]],
-  ["左", [1, 0, 0]],
-  ["右", [-1, 0, 0]],
-  ["前", [0, 0, -1]],
-  ["後", [0, 0, 1]]
-]);
+type Hand = WristAngles & { palmToward: HandDirection; fingersToward: HandDirection };
 
-function wristRotation(side: Side, { bend = 0, tilt = 0, twist = 0 }: WristAngles) {
+function bonePrefix(side: ArmSide) {
+  if (side === "left") return "左";
+  if (side === "right") return "右";
+  throw new RangeError("Expected left or right");
+}
+
+function wristRotation(side: ArmSide, { bend = 0, tilt = 0, twist = 0 }: WristAngles) {
   if (![bend, tilt, twist].every(Number.isFinite)) throw new RangeError("Expected finite wrist angles");
   return new Quaternion().setFromEuler(
     new Euler(
       MathUtils.degToRad(twist),
-      MathUtils.degToRad(side === "左" ? -tilt : tilt),
+      MathUtils.degToRad(side === "left" ? -tilt : tilt),
       MathUtils.degToRad(bend)
     )
   );
@@ -37,11 +43,11 @@ export interface MmdControlRig {
   rotate(name: string, degrees: XYZ): void;
   /** Replace one wrist goal. Both target and pole are points in MMD model space. */
   setArmIK(
-    side: "左" | "右",
+    side: ArmSide,
     options: { target: XYZ; pole?: XYZ; wrist?: "keep" | "follow"; hand?: Hand }
   ): void;
   /** Replace wrist fine tuning in degrees, relative to the requested hand frame or FK pose. */
-  adjustWrist(side: Side, angles: WristAngles): void;
+  adjustWrist(side: ArmSide, angles: WristAngles): void;
   /** Drop all controls and reset weight to one. Apply with the next model update. */
   clear(): void;
 }
@@ -56,25 +62,27 @@ export function createControlRig(
   let edits: Pick<MmdAnimationLayerOptions, "bones" | "ik"> = {};
   let weight = 1;
   let hands: HandGoal[] = [];
-  function direction(value: Direction) {
-    if (typeof value === "string") return axes.get(value) ?? index(value);
-    if (!value || value.length !== 3 || !value.every(Number.isFinite) || !Math.hypot(...value))
-      throw new RangeError("Hand direction must be a bone name or nonzero vector");
-    return [...value];
+  function direction(value: HandDirection) {
+    if (typeof value === "string" && Object.hasOwn(axes, value)) return axes[value];
+    if (value && typeof value === "object" && "bone" in value && typeof value.bone === "string")
+      return index(value.bone);
+    if (Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) && Math.hypot(...value))
+      return [...value];
+    throw new RangeError("Expected a hand direction, { bone: name }, or a nonzero vector");
   }
-  function basis(side: Side) {
-    const point = (name: string) => new Vector3().fromArray(bones[index(side + name)].position);
+  function basis(side: ArmSide) {
+    const point = (name: string) => new Vector3().fromArray(bones[index(bonePrefix(side) + name)].position);
     const forward = point("中指１").sub(point("手首")).normalize();
     const width = point("人指１").sub(point("小指１"));
-    const palm = width.cross(forward).multiplyScalar(side === "左" ? 1 : -1);
+    const palm = width.cross(forward).multiplyScalar(side === "left" ? 1 : -1);
     if (palm.lengthSq() < 1e-10) throw new RangeError("Cannot determine palm from finger bones");
     palm.normalize();
     return new Quaternion().setFromRotationMatrix(
       new Matrix4().makeBasis(forward, palm, new Vector3().crossVectors(forward, palm))
     );
   }
-  function handGoal(side: Side, hand: Hand): HandGoal {
-    const wrist = index(side + "手首");
+  function handGoal(side: ArmSide, hand: Hand): HandGoal {
+    const wrist = index(bonePrefix(side) + "手首");
     const subtree = [wrist];
     for (let i = 0; i < bones.length; i++) {
       let p = bones[i].parentIndex;
@@ -137,10 +145,10 @@ export function createControlRig(
     },
     rotate,
     setArmIK(side, { target, pole, wrist, hand }) {
-      if (side !== "左" && side !== "右") throw new RangeError("Expected 左 or 右");
+      const wristName = bonePrefix(side) + "手首";
       if (wrist !== undefined && wrist !== "keep" && wrist !== "follow")
         throw new RangeError("Invalid wrist mode");
-      const wristIndex = index(side + "手首");
+      const wristIndex = index(wristName);
       const goals = hands.filter((g) => g.wrist !== wristIndex);
       if (hand) goals.push(handGoal(side, hand));
       commit(
@@ -148,7 +156,7 @@ export function createControlRig(
           ...edits,
           ik: {
             ...edits.ik,
-            [side + "手首"]: {
+            [wristName]: {
               target: [...target],
               hint: pole && [...pole],
               wrist
@@ -159,8 +167,8 @@ export function createControlRig(
       );
     },
     adjustWrist(side, angles) {
-      if (side !== "左" && side !== "右") throw new RangeError("Expected 左 or 右");
-      const wrist = index(side + "手首");
+      const wristName = bonePrefix(side) + "手首";
+      const wrist = index(wristName);
       const delta = wristRotation(side, angles);
       const goal = hands.find((g) => g.wrist === wrist);
       if (goal) {
@@ -168,7 +176,7 @@ export function createControlRig(
       } else {
         const frame = basis(side);
         const e = new Euler().setFromQuaternion(frame.clone().multiply(delta).multiply(frame.invert()));
-        rotate(side + "手首", [
+        rotate(wristName, [
           MathUtils.radToDeg(e.x),
           MathUtils.radToDeg(e.y),
           MathUtils.radToDeg(e.z)

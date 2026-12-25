@@ -1753,11 +1753,11 @@ interface MmdCameraTrackSampler
   dispose(): void
   sampleInto(frame: number, target: MmdCameraState): MmdCameraState | undefined
 interface MmdControlRig
-  adjustWrist(side: Side, angles: WristAngles): void
+  adjustWrist(side: ArmSide, angles: WristAngles): void
   clear(): void
   getPose(name: string): { position: XYZ; rotation: readonly [number, number, number, number]; }
   rotate(name: string, degrees: XYZ): void
-  setArmIK(side: "左" | "右", options: { target: XYZ; pole?: XYZ | undefined; wrist?: "keep" | "follow" | undefined; hand?: Hand | undefined; }): void
+  setArmIK(side: ArmSide, options: { target: XYZ; pole?: XYZ | undefined; wrist?: "keep" | "follow" | undefined; hand?: Hand | undefined; }): void
   weight: number
 interface MmdDefaultMaterialTransparencyDiagnostic
   readonly finalTransparencyMode: MmdMaterialTransparencyMode
