@@ -24,6 +24,8 @@ export interface WorkerMmdRuntimeOptions {
   ) => MmdRuntimeWorkerLike;
   readonly workerUrl?: string | URL;
   readonly workerOptions?: WorkerOptions;
+  /** Use the PMX WASM runtime in the worker. No inline fallback. */
+  readonly wasmRuntime?: boolean;
   readonly runtimeOptions?: MmdRuntimeOptions;
   readonly onFallback?: (error: unknown) => void;
   /** Allows a failed worker to continue through an equivalent inline runtime. Defaults to true. */

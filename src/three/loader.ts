@@ -197,7 +197,7 @@ export class ThreeMmdLoader {
         return MmdAnimRuntime.fromPmxBytes(
           mmdAnimWasm as unknown as MmdAnimRuntimeWasmModule,
           context.modelBytes,
-          normalizeMmdAnimRuntimeOptions(this.options.runtime)
+          { ...normalizeMmdAnimRuntimeOptions(this.options.runtime), mesh: context.mesh }
         );
       } catch {
         return new DefaultMmdRuntime(this.options.runtime);

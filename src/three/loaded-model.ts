@@ -1,3 +1,5 @@
+import { createControlRig, type MmdControlRig } from "./controlRig.js";
+import { createAnimationLayers, type MmdAnimationLayers } from "./animationLayers.js";
 import * as THREE from "three";
 import type { BoneData, JointData, MmdAnimation, ModelMetadata, RigidBodyData } from "../parser/model/modelTypes.js";
 import type {
@@ -43,6 +45,8 @@ export type ThreeMmdModelSourceDescriptor =
     };
 
 export interface ThreeMmdModel {
+  readonly controlRig: MmdControlRig;
+  readonly layers: MmdAnimationLayers;
   /** Scene-ready root. Usually add only this object to the scene. */
   readonly root: THREE.Group;
   /**
@@ -138,6 +142,7 @@ export function createThreeMmdModel(options: {
   const object = new THREE.Group();
   object.name = options.mesh.name;
   object.add(options.mesh, ...bodyMeshes, ...renderOrderMeshes, ...outlineMeshes);
+  const { layers, sample, index, replaceControls, setControlWeight } = createAnimationLayers(options.bones);
   const runtimeTickOptions: MutableMmdRuntimeTickOptions = { mesh: object };
   const syncMaterialMorphs = createMmdMaterialMorphSync(
     options.mesh,
@@ -151,6 +156,8 @@ export function createThreeMmdModel(options: {
     return state;
   };
   return {
+    controlRig: createControlRig(options.mesh, options.bones, index, replaceControls, setControlWeight),
+    layers,
     root: object,
     get object() {
       warnDeprecatedApi("ThreeMmdModel.object", "ThreeMmdModel.root");
@@ -183,6 +190,7 @@ export function createThreeMmdModel(options: {
       options.runtime.setAnimation(unwrapThreeMmdAnimation(animation), options.mesh);
     },
     update(seconds, updateOptions) {
+      runtimeTickOptions.poseLayer = sample(seconds, updateOptions?.poseLayer);
       runtimeTickOptions.physics = updateOptions?.physics;
       runtimeTickOptions.ik = updateOptions?.ik;
       runtimeTickOptions.morphOverrides = updateOptions?.morphOverrides;
@@ -191,6 +199,7 @@ export function createThreeMmdModel(options: {
       return state;
     },
     updateAsync(seconds, updateOptions) {
+      runtimeTickOptions.poseLayer = sample(seconds, updateOptions?.poseLayer);
       runtimeTickOptions.physics = updateOptions?.physics;
       runtimeTickOptions.ik = updateOptions?.ik;
       runtimeTickOptions.morphOverrides = updateOptions?.morphOverrides;

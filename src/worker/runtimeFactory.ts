@@ -35,7 +35,7 @@ export function createWorkerMmdRuntimeFactory(
       return runtime;
     } catch (error) {
       options.onFallback?.(error);
-      if (options.fallback === false) {
+      if (options.wasmRuntime || options.fallback === false) {
         throw error;
       }
       return new DefaultMmdRuntime(options.runtimeOptions);

@@ -24,6 +24,15 @@ export interface MmdAnimRuntimeWasmLightTrack {
 }
 
 export interface MmdAnimRuntimeWasmRuntimeInstance {
+  evaluateClipFrameWithPoseLayer?(
+    clip: MmdAnimRuntimeWasmClip, frame: number,
+    bones: Uint32Array, deltas: Float32Array, arms: Uint32Array, goals: Float32Array,
+    indices: Uint32Array, weights: Float32Array, tolerance: number | undefined, cap: number, ik: boolean
+  ): void;
+  evaluateRestPoseWithPoseLayer?(
+    bones: Uint32Array, deltas: Float32Array, arms: Uint32Array, goals: Float32Array,
+    indices: Uint32Array, weights: Float32Array, tolerance: number | undefined, cap: number, ik: boolean
+  ): void;
   evaluateClipFrameWithMorphOverrides?(
     clip: MmdAnimRuntimeWasmClip, frame: number, indices: Uint32Array, weights: Float32Array,
     ikTolerance: number | undefined, ikMaxIterationsCap: number, ikEnabled: boolean
