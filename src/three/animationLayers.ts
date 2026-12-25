@@ -15,6 +15,7 @@ export interface MmdAnimationLayerOptions {
   readonly to: number;
   readonly fade?: number;
   readonly weight?: number;
+  /** Bone-local XYZ rotation deltas are in radians. */
   readonly bones?: Readonly<Record<string, { translate?: XYZ; rotate?: XYZ }>>;
   readonly ik?: Readonly<Record<string, Arm>>;
 }
@@ -63,9 +64,7 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
     const { from, to, fade = 0 } = options;
     const bones = Object.entries(options.bones ?? {}).map(([name, spec]) => {
       const [x, y, z] = vector(spec.rotate ?? [0, 0, 0]);
-      const rotation = new Quaternion().setFromEuler(
-        new Euler(MathUtils.degToRad(x), MathUtils.degToRad(y), MathUtils.degToRad(z))
-      );
+      const rotation = new Quaternion().setFromEuler(new Euler(x, y, z, "XYZ"));
       return { index: index(name), translation: vector(spec.translate ?? [0, 0, 0]), rotation };
     });
     const arms = Object.entries(options.ik ?? {}).map(([name, spec]) => {
