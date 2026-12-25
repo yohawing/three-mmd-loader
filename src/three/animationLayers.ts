@@ -33,7 +33,8 @@ function checkWeight(value: number) {
 }
 
 function vector(value: XYZ): XYZ {
-  if (value.length !== 3 || !value.every(Number.isFinite)) throw new RangeError("Expected three finite coordinates");
+  if (value.length !== 3 || !value.every(Number.isFinite))
+    throw new RangeError("Expected three finite coordinates");
   return [value[0], value[1], value[2]];
 }
 
@@ -59,8 +60,6 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
   }
   function compile(options: MmdAnimationLayerOptions) {
     const { from, to, fade = 0 } = options;
-    if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || !Number.isFinite(fade) || fade < 0)
-      throw new RangeError("Invalid animation layer interval");
     const bones = Object.entries(options.bones ?? {}).map(([name, spec]) => {
       const [x, y, z] = vector(spec.rotate ?? [0, 0, 0]);
       const rotation = new Quaternion().setFromEuler(
@@ -86,6 +85,7 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
     return { from, to, fade, bones, arms, weight: checkWeight(options.weight ?? 1) };
   }
   const entries: ReturnType<typeof compile>[] = [];
+  let controls: ReturnType<typeof compile> | undefined;
   let storage = buffers(0, 0);
   const output = {
     boneIndices: storage.bones[0],
@@ -102,8 +102,12 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
   }
   const layers: MmdAnimationLayers = {
     add(options) {
+      const { from, to, fade = 0 } = options;
+      if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || !Number.isFinite(fade) || fade < 0)
+        throw new RangeError("Invalid animation layer interval");
       const entry = compile(options);
-      entries.push(entry);
+      // Keep controls last even if a timed layer is added after a pose edit.
+      entries.splice(entries.length - (controls ? 1 : 0), 0, entry);
       resize();
       return {
         get weight() {
@@ -165,5 +169,16 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
     output.armValues = goals[na];
     return output;
   }
-  return { layers, sample };
+  function replaceControls(options?: MmdAnimationLayerOptions) {
+    const next = options && compile(options);
+    if (controls) entries.pop();
+    if (next) entries.push(next);
+    controls = next;
+    resize();
+  }
+  function setControlWeight(weight: number) {
+    checkWeight(weight);
+    if (controls) controls.weight = weight;
+  }
+  return { layers, sample, index, replaceControls, setControlWeight };
 }

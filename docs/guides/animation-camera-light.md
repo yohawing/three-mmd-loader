@@ -97,3 +97,51 @@ VMD またはレスト姿勢に登録順でボーン差分を加え、モーフ�
 フラグは差分目標が 1、ヒントありは 2、手首追従は 4 のビット和です。`ik: false` でも腕IKは動作します。
 
 Worker では `createWorkerMmdRuntimeFactory({ wasmRuntime: true })` を指定し、結果を待つ場合は `await model.updateAsync(seconds)` を使います。このモードでは PMX を Worker に渡し、初期化失敗時の自動フォールバックを無効にします。通常の Worker、DefaultMmdRuntime、HostRig、パース済みトラックのみの再生経路はレイヤーに対応していません。
+
+## Control Rig でポーズを試す
+
+`model.controlRig` は時刻を指定せずに補正を試すための操作です。まず同じ時刻で補正前の位置を読み、手首の目標を決めて再評価します。
+
+```ts
+const rig = model.controlRig;
+const time = 1.65;
+model.update(time, { physics: false });
+const [x, y, z] = rig.getPose("左手首").position;
+const [ex, ey, ez] = rig.getPose("左ひじ").position;
+
+rig.rotate("首", [0, 0, -8]);
+rig.setArmIK("左", {
+  target: [x, y + 0.5, z],
+  pole: [ex, ey, ez],
+  wrist: "keep"
+});
+model.update(time, { physics: false });
+const result = rig.getPose("左手首"); // 実際に届いた位置と回転
+```
+
+- `getPose` は直近の評価結果を返します。モデルの配置や拡縮を除いた MMD モデル空間の `position`（xyz）と `rotation`（四元数 xyzw）です。Worker では `await model.updateAsync(time, { physics: false })` の後に読みます。
+- `rotate` はボーン自身の XYZ 順の差分角度（度）を指定します。`setArmIK` の左右はモデル本人から見た「左」「右」です。`target` と省略可能な `pole` はモデル空間の絶対位置です。`pole` はひじを向けたい側の点です。手首は既定の `keep` で FK 後の向きを保ち、`follow` で前腕に追従します。
+- 同じボーンの回転や同じ側の腕IKへの再指示は前の値を置き換えます。各補正は同種の時間指定レイヤーの後に適用され、時刻を変えても残ります。FK 全体の後に腕IKを解くため、手首の向きも調整したい場合は `rotate("左手首", ...)` と `keep` を組み合わせます。
+- `rig.weight = 0` で一時的に無効化し、1 に戻すと再適用できます。`rig.clear()` は Control Rig の補正だけを消して重みを 1 に戻します。変更後はもう一度評価してください。元の VMD は変わりません。
+
+### JSON で編集結果を確認する
+
+開発環境でビルド後、次のような `pose.json` を用意します。素材パスは JSON ファイルからの相対パスまたは絶対パスです。`motion` を省くとレスト姿勢から始まります。
+
+```json
+{
+  "model": "./model.pmx",
+  "motion": "./motion.vmd",
+  "seconds": 1.65,
+  "rotate": { "首": [0, 0, -8] },
+  "arms": { "左": { "target": [1.2, 17.5, -0.8], "pole": [1.5, 14, -2], "wrist": "follow" } },
+  "weight": 1,
+  "inspect": ["頭", "左腕", "左ひじ", "左手首", "左中指先"]
+}
+```
+
+```sh
+node scripts/pose-preview.mjs pose.json test-results/pose
+```
+
+初回は `rotate` と `arms` を省き、`pose-report.json` の `before` で頭や手の座標を確認します。上の数値は例です。手首の目標とひじの向きを指定して再実行し、`after` の位置と `pose.png` の2方向の画像を見て調整します。画像は標準的な MMD の「頭」ボーンを中心にした上半身の静止画です。物理はオフで、同じ出力先では前の結果を上書きします。

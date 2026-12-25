@@ -73,6 +73,7 @@
     "MmdAssetKind",
     "MmdCameraState",
     "MmdCameraTrackSampler",
+    "MmdControlRig",
     "MmdCore",
     "MmdCoreModelFormat",
     "MmdDefaultMaterialTransparencyDiagnostic",

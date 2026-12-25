@@ -1752,6 +1752,12 @@ type MmdAssetKind
 interface MmdCameraTrackSampler
   dispose(): void
   sampleInto(frame: number, target: MmdCameraState): MmdCameraState | undefined
+interface MmdControlRig
+  clear(): void
+  getPose(name: string): { position: XYZ; rotation: readonly [number, number, number, number]; }
+  rotate(name: string, degrees: XYZ): void
+  setArmIK(side: "左" | "右", options: { target: XYZ; pole?: XYZ | undefined; wrist?: "keep" | "follow" | undefined; }): void
+  weight: number
 interface MmdDefaultMaterialTransparencyDiagnostic
   readonly finalTransparencyMode: MmdMaterialTransparencyMode
   readonly materialIndex: number
@@ -1981,6 +1987,7 @@ interface ThreeMmdMaterialTextureOptions
   readonly textureResolver?: TextureResolver | undefined
 interface ThreeMmdModel
   readonly bones: readonly BoneData[]
+  readonly controlRig: MmdControlRig
   readonly diagnostics: { readonly core: ThreeMmdCoreDiagnostic; readonly source: ModelSourceDiagnostic; readonly textures: readonly TextureLoadDiagnostic[]; readonly materials: readonly MmdDefaultMaterialTransparencyDiagnostic[]; readonly performance: readonly LoaderPerformanceMeasure[]; }
   readonly joints: readonly JointData[]
   readonly layers: MmdAnimationLayers

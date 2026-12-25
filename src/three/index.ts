@@ -153,3 +153,4 @@ export type { ThreeMmdAnimation, ThreeMmdPose } from "./loader-animation.js";
 export { ThreeMmdLoader } from "./loader.js";
 export type { MmdCameraTrackSampler, MmdLightTrackSampler } from "./trackSampler.js";
 export type { MmdAnimationLayer, MmdAnimationLayers, MmdAnimationLayerOptions } from "./animationLayers.js";
+export type { MmdControlRig } from "./controlRig.js";
