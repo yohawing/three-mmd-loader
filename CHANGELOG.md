@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [0.9.2] - 2026-12-25
+
+### Added
+
+- Edit bone rotations and arm IK with `model.controlRig` or timed pose layers on the main thread and WASM workers. Rotation inputs use XYZ Euler angles in radians (#56).
+
+### Fixed
+
+- Keep hair and other materials visible when a 32-bit BI_RGB sphere BMP has an all-zero reserved byte. Explicit alpha masks and mixed alpha values are preserved (#55).
+
+### Changed
+
+- Updated the bundled mmd-anim runtime to v0.5.9.
+
 ## [0.9.1] - 2026-11-29
 
 This release makes PMX material morphs take effect and updates the bundled mmd-anim runtime to v0.5.7.
