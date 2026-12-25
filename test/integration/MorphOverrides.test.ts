@@ -13,6 +13,11 @@ beforeAll(() => {
   wasm.initSync({ module: readFileSync(new URL("../../artifacts/mmd-anim/runtime/mmd_anim_wasm_bg.wasm", import.meta.url)) });
 });
 
+const delta = {
+  boneIndices: Uint32Array.of(0), boneValues: Float32Array.of(0, 1, 0, 0, 0, 0, 1),
+  armIndices: new Uint32Array(), armValues: new Float32Array()
+};
+
 function model() {
   return wasm.WasmMmdModel.withMorphs(
     new Int32Array([-1, -1]), new Float32Array(6), new Float32Array(), new Int32Array(),
@@ -113,6 +118,7 @@ describe("manual morph overrides", () => {
     try {
       runtime.setHostRig({ drivenBoneIndices: new Uint32Array(), goalBoneIndices: new Uint32Array() }, boundMesh);
       runtime.setHostPose(pose);
+      expect(() => runtime.tick(0, { poseLayer: delta })).toThrow(/HostRig/);
       runtime.tick(0, { morphOverrides: { indices: new Uint32Array([0]), weights: new Float32Array([1]) } });
       expect(boundMesh.morphTargetInfluences).toEqual([1, 0.5]);
       expect(pose.morphWeights[0]).toBeCloseTo(0.8);
@@ -126,6 +132,8 @@ describe("manual morph overrides", () => {
     const runtime = new MmdAnimRuntime({ wasm, model: model(), clip });
     const overrides = { indices: new Uint32Array([0, 1]), weights: new Float32Array([0.5, 0.25]) };
     try {
+      runtime.evaluate(0, { poseLayer: delta, morphOverrides: overrides });
+      expect(runtime.debugState().stages.ik.worldMatricesColumnMajor[29]).toBe(3);
       for (let i = 0; i < 3; i++) {
         runtime.evaluate(i / 30, { morphOverrides: overrides });
         expect(runtime.debugState().stages.ik.morphWeights).toEqual([0.5, 0.5]);
@@ -147,6 +155,7 @@ describe("manual morph overrides", () => {
     runtime.setAnimation(animation(), boundMesh);
     const overrides = { indices: new Uint32Array([0, 1]), weights: new Float32Array([0.5, 0.25]) };
     try {
+      expect(() => runtime.evaluate(0, { poseLayer: delta })).toThrow(/pose layer/);
       for (let i = 0; i < 3; i++) {
         runtime.tick(0, { mesh: boundMesh, morphOverrides: overrides });
         expect(boundMesh.morphTargetInfluences).toEqual([0.5, 0.5]);

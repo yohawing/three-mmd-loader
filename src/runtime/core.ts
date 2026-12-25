@@ -117,6 +117,7 @@ export class DefaultMmdRuntime implements MmdRuntime {
   }
 
   evaluate(seconds: number, options?: MmdRuntimeEvaluateOptions): MmdFrameState {
+    if (options?.poseLayer) throw new Error("DefaultMmdRuntime does not support pose layers");
     if (options?.morphOverrides) {
       const morphs = this.mesh ? readMmdMeshRuntimeData(this.mesh).mmdMorphs : undefined;
       validateMorphOverrides(options.morphOverrides,

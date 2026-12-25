@@ -6,6 +6,14 @@ export function evaluateMmdBmpTextureAlpha(
   bytes: ArrayBuffer | ArrayLike<number>,
   options: MmdTextureAlphaEvaluationOptions = {}
 ): MmdMaterialTransparencyMode | undefined {
+  const mode = inspectBmpAlpha(bytes, options);
+  return mode === "unused" ? "opaque" : mode;
+}
+
+function inspectBmpAlpha(
+  bytes: ArrayBuffer | ArrayLike<number>,
+  options: MmdTextureAlphaEvaluationOptions
+): MmdMaterialTransparencyMode | "unused" | undefined {
   const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
   if (data.length < 54 || data[0] !== 0x42 || data[1] !== 0x4d) {
     return undefined;
@@ -93,12 +101,17 @@ export function evaluateMmdBmpTextureAlpha(
       recordAlphaSample(stats, data[pixelOffset + index * 4 + 3] ?? 255);
     }
   }
+  // BITMAPINFOHEADER BI_RGB reserves byte four. Some MMD exporters use it
+  // for alpha anyway, so preserve that convention unless every byte is zero.
+  if (compression === 0 && dibHeaderSize === 40 && stats.maxAlpha === 0) return "unused";
   return evaluateAlphaStats(stats, options);
 }
 
-export function injectMmdBmp32BitAlphaHeader(
-  bytes: ArrayBuffer | ArrayLike<number>
-): Uint8Array | undefined {
+export function injectMmdBmp32BitAlphaHeader(bytes: ArrayBuffer | ArrayLike<number>): Uint8Array | undefined {
+  return injectHeader(bytes, inspectBmpAlpha(bytes, {}) === "unused");
+}
+
+function injectHeader(bytes: ArrayBuffer | ArrayLike<number>, unused: boolean): Uint8Array | undefined {
   const data = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : Uint8Array.from(bytes);
   if (data.length < 54 || data[0] !== 0x42 || data[1] !== 0x4d) {
     return undefined;
@@ -126,7 +139,19 @@ export function injectMmdBmp32BitAlphaHeader(
   injectedView.setUint32(10, pixelOffset + bmpV4HeaderExtension.length, true);
   injectedView.setUint32(14, 40 + bmpV4HeaderExtension.length, true);
   injectedView.setUint32(30, 3, true);
+  if (unused) {
+    const count = view.getInt32(18, true) * Math.abs(view.getInt32(22, true));
+    const start = injectedView.getUint32(10, true);
+    for (let i = 0; i < count; i++) injected[start + 4 * i + 3] = 255;
+  }
   return injected;
+}
+
+function prepareBmp(buffer: ArrayBuffer) {
+  const mode = inspectBmpAlpha(buffer, {});
+  const injected = injectHeader(buffer, mode === "unused");
+  const alphaMode: MmdMaterialTransparencyMode | undefined = mode === "unused" ? "opaque" : mode;
+  return { injected, alphaMode };
 }
 
 export async function createTextureLoadRequest(
@@ -138,7 +163,7 @@ export async function createTextureLoadRequest(
       return { url: URL.createObjectURL(resolved), revokeUrl: true };
     }
     const buffer = await resolved.arrayBuffer();
-    const injected = injectMmdBmp32BitAlphaHeader(buffer);
+    const { injected, alphaMode } = prepareBmp(buffer);
     return {
       url: URL.createObjectURL(
         injected
@@ -147,7 +172,7 @@ export async function createTextureLoadRequest(
             })
           : resolved
       ),
-      alphaMode: evaluateMmdBmpTextureAlpha(buffer),
+      alphaMode,
       revokeUrl: true
     };
   }
@@ -161,8 +186,7 @@ export async function createTextureLoadRequest(
       return { url };
     }
     const buffer = await response.arrayBuffer();
-    const injected = injectMmdBmp32BitAlphaHeader(buffer);
-    const alphaMode = evaluateMmdBmpTextureAlpha(buffer);
+    const { injected, alphaMode } = prepareBmp(buffer);
     if (!injected) {
       return { url, alphaMode };
     }

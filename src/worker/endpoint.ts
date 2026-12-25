@@ -97,27 +97,35 @@ export class MmdRuntimeWorkerEndpoint {
         throw new Error("External MMD physics worker configuration is required");
       }
       this.initializing = true;
-      void this.initializeExternal(command);
+      void this.initializeAsync(command);
       return;
     }
     if (command.externalPhysics) {
       throw new Error("External MMD physics worker configuration requires physics mode external");
     }
+    if (command.pmxBytes) {
+      this.initializing = true;
+      void this.initializeAsync(command);
+      return;
+    }
     this.finishInitialize(command);
   }
 
-  private async initializeExternal(
+  private async initializeAsync(
     command: Extract<MmdRuntimeWorkerCommand, { readonly type: "init" }>
   ): Promise<void> {
     let backend: MmdPhysicsBackend | undefined;
     try {
       const config = command.externalPhysics;
-      if (!config) {
-        throw new Error("External MMD physics worker configuration is required");
+      if (command.pmxBytes) {
+        if (command.runtimeOptions?.physics === "stateful-spring") throw new Error("WASM does not support stateful-spring");
+        const { initCore } = await import("../parser/wasm/index.js");
+        await initCore();
+        if (this.disposed) return;
       }
-      backend = await this.createExternalPhysicsBackend(config);
+      if (config) backend = await this.createExternalPhysicsBackend(config);
       if (this.disposed) {
-        backend.dispose?.();
+        backend?.dispose?.();
         return;
       }
       this.ownedPhysicsBackend = backend;
@@ -149,6 +157,7 @@ export class MmdRuntimeWorkerEndpoint {
     physicsBackend?: MmdPhysicsBackend
   ): void {
     this.host = new MmdRuntimeWorkerHost(command.descriptor, {
+      pmxBytes: command.pmxBytes,
       runtimeOptions: physicsBackend
         ? { ...command.runtimeOptions, physicsBackend }
         : command.runtimeOptions

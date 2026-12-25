@@ -112,7 +112,19 @@ export interface MmdMorphOverrides {
   readonly weights: Float32Array;
 }
 
+/** Packed MMD-space input for one evaluation. See the animation guide for flags. */
+export interface MmdPoseLayer {
+  readonly boneIndices: Uint32Array;
+  /** Parent-local translation xyz followed by bone-local delta quaternion xyzw. */
+  readonly boneValues: Float32Array;
+  /** Upper arm, elbow, wrist, flags for each constraint. */
+  readonly armIndices: Uint32Array;
+  /** Target xyz, pole point xyz, weight for each constraint. */
+  readonly armValues: Float32Array;
+}
+
 export interface MmdRuntimeEvaluateOptions {
+  readonly poseLayer?: MmdPoseLayer;
   readonly physics?: boolean;
   readonly ik?: boolean;
   readonly morphOverrides?: MmdMorphOverrides;

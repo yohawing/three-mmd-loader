@@ -139,6 +139,7 @@ describe("ThreeMmdLoader", () => {
 
     expect(model.runtime).toBe(runtime);
     expect(fromPmxBytes).toHaveBeenCalledWith(expect.any(Object), source, {
+      mesh: model.mesh,
       frameRate: 60,
       initialSeconds: undefined,
       physics: "none",
@@ -403,7 +404,7 @@ describe("ThreeMmdLoader", () => {
     expect(model.mesh.layers.mask & (1 << MMD_SELF_SHADOW_LAYER)).toBe(1 << MMD_SELF_SHADOW_LAYER);
   });
 
-  it("allows loadModel callers to disable generated outline meshes explicitly", async () => {
+  it("keeps the body visible through material proxies when outlines are disabled", async () => {
     const loader = new ThreeMmdLoader();
 
     const model = await loader.loadModel(
@@ -420,10 +421,10 @@ describe("ThreeMmdLoader", () => {
     expect(model.renderOrderMeshes[0]?.userData.mmdMaterialRenderProxy.materialIndex).toBe(0);
     expect(model.mesh.geometry.drawRange.count).toBe(0);
     expect(model.mesh.castShadow).toBe(false);
-    expect(model.renderOrderMeshes[0]?.material).toMatchObject({
-      colorWrite: false,
-      depthWrite: false
-    });
+    const proxy = model.renderOrderMeshes[0];
+    expect(proxy.material).toBe(model.mesh.material);
+    expect(proxy.material).toMatchObject({ colorWrite: true, visible: true });
+    expect(proxy.userData.mmdMaterialRenderProxy.count).toBe(3);
     expect(model.root.children).toEqual([model.mesh, ...model.renderOrderMeshes]);
   });
 
@@ -730,24 +731,28 @@ describe("ThreeMmdLoader", () => {
     expect(material.map?.wrapT).toBe(THREE.RepeatWrapping);
   });
 
-  it("enables geometry-aware alpha internally for default MMD-compatible outlines", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
+  it.each([
+    [true, undefined, true],
+    [false, undefined, true],
+    [true, true, true],
+    [false, true, true],
+    [true, false, false],
+    [false, false, false]
+  ] as const)("outline=%s, geometry-aware alpha=%s applies alpha=%s", async (outline, option, expected) => {
+    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry").mockReturnValue("alphaBlend");
     const loader = new ThreeMmdLoader({
       textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
+      textureLoader: createDataTextureLoader(createReadableAlphaDataTexture()),
+      ...(option === undefined ? {} : { geometryAwareAlpha: option })
     });
 
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      })
+    const model = await loader.loadModel(
+      createMinimalPmxModelBytes({ materialCount: 1, triangle: true, texturePath: "tex.png" }),
+      { outline }
     );
 
-    expect(geometryAlphaSpy).toHaveBeenCalledOnce();
+    expect(geometryAlphaSpy).toHaveBeenCalledTimes(expected ? 1 : 0);
+    expect(model.diagnostics.materials[0]?.finalTransparencyMode).toBe(expected ? "alphaBlend" : "opaque");
   });
 
   it("reports material transparency diagnostics", async () => {
@@ -756,7 +761,7 @@ describe("ThreeMmdLoader", () => {
       data[index * 4] = 255;
       data[index * 4 + 1] = 255;
       data[index * 4 + 2] = 255;
-      data[index * 4 + 3] = 100;
+      data[index * 4 + 3] = index === 0 ? 100 : 255;
     }
     const texture = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
     texture.userData.mmdTextureAlphaMode = "alphaBlend";
@@ -805,50 +810,6 @@ describe("ThreeMmdLoader", () => {
       expect.objectContaining({ label: expect.stringContaining("bytes:"), name: "total" })
     );
   });
-
-  it("does not enable internal geometry-aware alpha when outlines are disabled", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
-    const loader = new ThreeMmdLoader({
-      textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
-    });
-
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      }),
-      { outline: false }
-    );
-
-    expect(geometryAlphaSpy).not.toHaveBeenCalled();
-  });
-
-  it("keeps explicit geometry-aware alpha opt-in active when outlines are disabled", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
-    const loader = new ThreeMmdLoader({
-      geometryAwareAlpha: true,
-      textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
-    });
-
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      }),
-      { outline: false }
-    );
-
-    expect(geometryAlphaSpy).toHaveBeenCalledOnce();
-  });
-
 
   it("exposes PMX IK chains on mesh userData when the fixture contains IK", async () => {
     const loader = new ThreeMmdLoader();
@@ -1495,7 +1456,7 @@ function createReadableAlphaDataTexture(): THREE.DataTexture {
     data[index * 4] = 255;
     data[index * 4 + 1] = 255;
     data[index * 4 + 2] = 255;
-    data[index * 4 + 3] = index === 0 ? 100 : 255;
+    data[index * 4 + 3] = 100;
   }
   return new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
 }

@@ -9,6 +9,7 @@ import type { CustomBulletWorkerPhysicsConfig } from "./externalPhysics.js";
 export type MmdRuntimeWorkerCommand =
   | {
       readonly type: "init";
+      readonly pmxBytes?: Uint8Array;
       readonly descriptor: MmdRuntimeModelDescriptor;
       readonly runtimeOptions?: Omit<MmdRuntimeOptions, "physicsBackend">;
       readonly sharedPoseSlots?: readonly MmdRuntimeSharedPoseSlot[];
