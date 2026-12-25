@@ -404,7 +404,7 @@ describe("ThreeMmdLoader", () => {
     expect(model.mesh.layers.mask & (1 << MMD_SELF_SHADOW_LAYER)).toBe(1 << MMD_SELF_SHADOW_LAYER);
   });
 
-  it("allows loadModel callers to disable generated outline meshes explicitly", async () => {
+  it("keeps the body visible through material proxies when outlines are disabled", async () => {
     const loader = new ThreeMmdLoader();
 
     const model = await loader.loadModel(
@@ -421,10 +421,10 @@ describe("ThreeMmdLoader", () => {
     expect(model.renderOrderMeshes[0]?.userData.mmdMaterialRenderProxy.materialIndex).toBe(0);
     expect(model.mesh.geometry.drawRange.count).toBe(0);
     expect(model.mesh.castShadow).toBe(false);
-    expect(model.renderOrderMeshes[0]?.material).toMatchObject({
-      colorWrite: false,
-      depthWrite: false
-    });
+    const proxy = model.renderOrderMeshes[0];
+    expect(proxy.material).toBe(model.mesh.material);
+    expect(proxy.material).toMatchObject({ colorWrite: true, visible: true });
+    expect(proxy.userData.mmdMaterialRenderProxy.count).toBe(3);
     expect(model.root.children).toEqual([model.mesh, ...model.renderOrderMeshes]);
   });
 

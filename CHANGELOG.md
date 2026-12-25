@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Keep the model visible when outlines are disabled and material render ordering is enabled.
 - Keep hair and other materials visible when a 32-bit BI_RGB sphere BMP has an all-zero reserved byte. Explicit alpha masks and mixed alpha values are preserved (#55).
 
 ### Changed

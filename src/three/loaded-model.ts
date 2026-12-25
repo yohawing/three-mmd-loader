@@ -123,14 +123,11 @@ export function createThreeMmdModel(options: {
     syncMmdModelShadowFlags(outline, options.materials);
     outline.frustumCulled = options.mesh.frustumCulled;
   });
-  // MMD-compatible material order and per-material shadow flags need body
-  // proxies; outline proxies then interleave with the same material order.
+  // These proxies replace the body draw even when outlines are disabled.
   const renderOrderMeshes = options.renderOrderProxies && bodyMeshes.length === 0
     ? createMmdMaterialRenderOrderMeshesInternal({
         mesh: options.mesh,
         materials: options.materials
-      }, {
-        shadowOnly: !options.outlines
       })
     : [];
   if (renderOrderMeshes.length > 0 || bodyMeshes.length > 0) {
