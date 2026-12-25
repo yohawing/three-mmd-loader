@@ -1,3 +1,4 @@
+import type { HandGoal } from "../runtime/handOrientation.js";
 import { Euler, MathUtils, Quaternion } from "three";
 import type { MmdPoseLayer } from "../runtime/index.js";
 
@@ -88,6 +89,8 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
   let controls: ReturnType<typeof compile> | undefined;
   let storage = buffers(0, 0);
   const output = {
+    hands: undefined as readonly HandGoal[] | undefined,
+    handWeight: 0,
     boneIndices: storage.bones[0],
     boneValues: storage.deltas[0],
     armIndices: storage.arms[0],
@@ -163,17 +166,19 @@ export function createAnimationLayers(names: readonly { name: string }[]) {
     }
     if (!nb && !na) return direct;
     if (direct) throw new Error("Cannot combine poseLayer with active model layers");
+    output.handWeight = controls?.weight ?? 0;
     output.boneIndices = bones[nb];
     output.boneValues = deltas[nb];
     output.armIndices = arms[na];
     output.armValues = goals[na];
     return output;
   }
-  function replaceControls(options?: MmdAnimationLayerOptions) {
+  function replaceControls(options?: MmdAnimationLayerOptions, hands?: readonly HandGoal[]) {
     const next = options && compile(options);
     if (controls) entries.pop();
     if (next) entries.push(next);
     controls = next;
+    output.hands = hands;
     resize();
   }
   function setControlWeight(weight: number) {

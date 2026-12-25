@@ -1,3 +1,4 @@
+import { Vector3 } from "three";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -78,3 +79,94 @@ it("replaces FK edits, preserves timed layers and leaves the last valid edit int
     disposeMmdModel(model);
   }
 });
+
+it.each([false, true])(
+  "orients both hands in model space without accumulating (worker %s)",
+  async (worker) => {
+    const factory = createWorkerMmdRuntimeFactory({
+      wasmRuntime: true,
+      sharedMemory: "disabled",
+      workerFactory: () => new Worker(resolve("dist/worker/node-entry.js")) as unknown as MmdRuntimeWorkerLike
+    });
+    const loader = new ThreeMmdLoader({ runtimeFactory: worker ? factory : undefined });
+    const model = await loader.loadModel(readFileSync("test/fixtures/test_semi_basic_bone.pmx"));
+    try {
+      await model.runtime.whenReady?.();
+      const rig = model.controlRig;
+      const update = () => model.updateAsync(1, { physics: false });
+      const point = (name: string) => new Vector3(...rig.getPose(name).position);
+      const sides = ["左", "右"] as const;
+      const fingers = (side: string) =>
+        point(side + "中指１")
+          .sub(point(side + "手首"))
+          .normalize();
+      const width = (side: string) =>
+        point(side + "人指１")
+          .sub(point(side + "小指１"))
+          .normalize();
+      await update();
+      const original = point("左中指先");
+      for (const side of sides) {
+        rig.setArmIK(side, {
+          target: [side === "左" ? 2 : -2, 16, -2],
+          hand: { palmToward: "頭", fingersToward: "上" }
+        });
+      }
+      await update();
+      const first = point("左中指先");
+      await update();
+      expect(point("左中指先").distanceTo(first)).toBeLessThan(1e-5);
+      for (const side of sides) {
+        const wrist = point(side + "手首");
+        expect(wrist.distanceTo(new Vector3(side === "左" ? 2 : -2, 16, -2))).toBeLessThan(1e-4);
+        expect(fingers(side).y).toBeCloseTo(1, 5);
+        const palm = width(side)
+          .cross(fingers(side))
+          .normalize()
+          .multiplyScalar(side === "左" ? 1 : -1);
+        expect(palm.dot(point("頭").sub(wrist).setY(0).normalize())).toBeCloseTo(1, 5);
+      }
+      const leftWidth = width("左"),
+        rightWidth = width("右");
+      for (const side of sides) rig.adjustWrist(side, { tilt: 20 });
+      await update();
+      expect(fingers("左").dot(leftWidth)).toBeGreaterThan(0.25);
+      expect(fingers("右").dot(rightWidth)).toBeGreaterThan(0.25);
+      rig.adjustWrist("左", { twist: 90 });
+      await update();
+      expect(fingers("左").y).toBeCloseTo(1, 5);
+      expect(Math.abs(width("左").dot(leftWidth))).toBeLessThan(0.1);
+      expect(() =>
+        rig.setArmIK("左", { target: [1, 2, 3], hand: { palmToward: "上", fingersToward: "下" } })
+      ).toThrow(/nonparallel/);
+      rig.adjustWrist("左", { bend: 15 });
+      await update();
+      const towardHead = point("頭").sub(point("左手首")).setY(0).normalize();
+      expect(fingers("左").dot(towardHead)).toBeCloseTo(Math.sin(Math.PI / 12), 4);
+      rig.setArmIK("左", {
+        target: [2, 16, -2],
+        hand: { palmToward: [0, 0, -1], fingersToward: [1, 1, 0] }
+      });
+      await update();
+      expect(fingers("左").dot(new Vector3(1, 1, 0).normalize())).toBeCloseTo(1, 5);
+      rig.weight = 0.5;
+      await update();
+      const partial = point("左中指先");
+      await update();
+      expect(point("左中指先").distanceTo(partial)).toBeLessThan(1e-5);
+      rig.weight = 0;
+      await update();
+      expect(point("左中指先").distanceTo(original)).toBeLessThan(1e-5);
+      rig.clear();
+      rig.adjustWrist("左", { bend: 25 });
+      await update();
+      expect(point("左中指先").distanceTo(original)).toBeGreaterThan(0.1);
+      rig.clear();
+      await update();
+      expect(point("左中指先").distanceTo(original)).toBeLessThan(1e-5);
+    } finally {
+      disposeMmdModel(model);
+      factory.dispose();
+    }
+  }
+);

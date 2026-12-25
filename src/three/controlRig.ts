@@ -1,7 +1,32 @@
-import { Matrix4, Quaternion, Vector3, type SkinnedMesh } from "three";
+import type { HandGoal } from "../runtime/handOrientation.js";
+import { Euler, MathUtils, Matrix4, Quaternion, Vector3, type SkinnedMesh } from "three";
 import type { MmdAnimationLayerOptions } from "./animationLayers.js";
 
 type XYZ = readonly [number, number, number];
+
+type Side = "左" | "右";
+type Direction = string | XYZ;
+type WristAngles = { bend?: number; tilt?: number; twist?: number };
+type Hand = WristAngles & { palmToward: Direction; fingersToward: Direction };
+const axes = new Map<string, XYZ>([
+  ["上", [0, 1, 0]],
+  ["下", [0, -1, 0]],
+  ["左", [1, 0, 0]],
+  ["右", [-1, 0, 0]],
+  ["前", [0, 0, -1]],
+  ["後", [0, 0, 1]]
+]);
+
+function wristRotation(side: Side, { bend = 0, tilt = 0, twist = 0 }: WristAngles) {
+  if (![bend, tilt, twist].every(Number.isFinite)) throw new RangeError("Expected finite wrist angles");
+  return new Quaternion().setFromEuler(
+    new Euler(
+      MathUtils.degToRad(twist),
+      MathUtils.degToRad(side === "左" ? -tilt : tilt),
+      MathUtils.degToRad(bend)
+    )
+  );
+}
 
 export interface MmdControlRig {
   /** Blend all controls together without changing registered animation layers. */
@@ -11,22 +36,87 @@ export interface MmdControlRig {
   /** Replace the bone-local XYZ rotation delta in degrees. */
   rotate(name: string, degrees: XYZ): void;
   /** Replace one wrist goal. Both target and pole are points in MMD model space. */
-  setArmIK(side: "左" | "右", options: { target: XYZ; pole?: XYZ; wrist?: "keep" | "follow" }): void;
+  setArmIK(
+    side: "左" | "右",
+    options: { target: XYZ; pole?: XYZ; wrist?: "keep" | "follow"; hand?: Hand }
+  ): void;
+  /** Replace wrist fine tuning in degrees, relative to the requested hand frame or FK pose. */
+  adjustWrist(side: Side, angles: WristAngles): void;
   /** Drop all controls and reset weight to one. Apply with the next model update. */
   clear(): void;
 }
 
 export function createControlRig(
   mesh: SkinnedMesh,
+  bones: readonly { position: XYZ; parentIndex: number }[],
   index: (name: string) => number,
-  replace: (options?: MmdAnimationLayerOptions) => void,
+  replace: (options?: MmdAnimationLayerOptions, hands?: readonly HandGoal[]) => void,
   setWeight: (weight: number) => void
 ): MmdControlRig {
   let edits: Pick<MmdAnimationLayerOptions, "bones" | "ik"> = {};
   let weight = 1;
-  function commit(next: typeof edits) {
-    replace({ ...next, from: -Infinity, to: Infinity, weight });
+  let hands: HandGoal[] = [];
+  function direction(value: Direction) {
+    if (typeof value === "string") return axes.get(value) ?? index(value);
+    if (!value || value.length !== 3 || !value.every(Number.isFinite) || !Math.hypot(...value))
+      throw new RangeError("Hand direction must be a bone name or nonzero vector");
+    return [...value];
+  }
+  function basis(side: Side) {
+    const point = (name: string) => new Vector3().fromArray(bones[index(side + name)].position);
+    const forward = point("中指１").sub(point("手首")).normalize();
+    const width = point("人指１").sub(point("小指１"));
+    const palm = width.cross(forward).multiplyScalar(side === "左" ? 1 : -1);
+    if (palm.lengthSq() < 1e-10) throw new RangeError("Cannot determine palm from finger bones");
+    palm.normalize();
+    return new Quaternion().setFromRotationMatrix(
+      new Matrix4().makeBasis(forward, palm, new Vector3().crossVectors(forward, palm))
+    );
+  }
+  function handGoal(side: Side, hand: Hand): HandGoal {
+    const wrist = index(side + "手首");
+    const subtree = [wrist];
+    for (let i = 0; i < bones.length; i++) {
+      let p = bones[i].parentIndex;
+      for (let n = 0; p >= 0 && n < bones.length; n++) {
+        if (p === wrist) {
+          subtree.push(i);
+          break;
+        }
+        p = bones[p].parentIndex;
+      }
+    }
+    const palm = direction(hand.palmToward),
+      fingers = direction(hand.fingersToward);
+    if (
+      palm === wrist ||
+      fingers === wrist ||
+      (typeof palm === "number" && palm === fingers) ||
+      (typeof palm !== "number" &&
+        typeof fingers !== "number" &&
+        new Vector3()
+          .fromArray(palm)
+          .normalize()
+          .cross(new Vector3().fromArray(fingers).normalize())
+          .lengthSq() < 1e-10)
+    )
+      throw new RangeError("Hand directions must define distinct nonparallel axes");
+    return {
+      wrist,
+      subtree,
+      palm,
+      fingers,
+      inverseBasis: basis(side).invert().toArray(),
+      adjustment: wristRotation(side, hand).toArray()
+    };
+  }
+  function commit(next: typeof edits, goals = hands) {
+    replace({ ...next, from: -Infinity, to: Infinity, weight }, goals);
+    hands = goals;
     edits = next;
+  }
+  function rotate(name: string, degrees: XYZ) {
+    commit({ ...edits, bones: { ...edits.bones, [name]: { rotate: [...degrees] } } });
   }
   return {
     get weight() {
@@ -45,27 +135,49 @@ export function createControlRig(
       local.decompose(p, q, new Vector3());
       return { position: [p.x, p.y, -p.z], rotation: [-q.x, -q.y, q.z, q.w] };
     },
-    rotate(name, degrees) {
-      commit({ ...edits, bones: { ...edits.bones, [name]: { rotate: [...degrees] } } });
-    },
-    setArmIK(side, { target, pole, wrist }) {
+    rotate,
+    setArmIK(side, { target, pole, wrist, hand }) {
       if (side !== "左" && side !== "右") throw new RangeError("Expected 左 or 右");
       if (wrist !== undefined && wrist !== "keep" && wrist !== "follow")
         throw new RangeError("Invalid wrist mode");
-      commit({
-        ...edits,
-        ik: {
-          ...edits.ik,
-          [side + "手首"]: {
-            target: [...target],
-            hint: pole && [...pole],
-            wrist
+      const wristIndex = index(side + "手首");
+      const goals = hands.filter((g) => g.wrist !== wristIndex);
+      if (hand) goals.push(handGoal(side, hand));
+      commit(
+        {
+          ...edits,
+          ik: {
+            ...edits.ik,
+            [side + "手首"]: {
+              target: [...target],
+              hint: pole && [...pole],
+              wrist
+            }
           }
-        }
-      });
+        },
+        goals
+      );
+    },
+    adjustWrist(side, angles) {
+      if (side !== "左" && side !== "右") throw new RangeError("Expected 左 or 右");
+      const wrist = index(side + "手首");
+      const delta = wristRotation(side, angles);
+      const goal = hands.find((g) => g.wrist === wrist);
+      if (goal) {
+        goal.adjustment = delta.toArray();
+      } else {
+        const frame = basis(side);
+        const e = new Euler().setFromQuaternion(frame.clone().multiply(delta).multiply(frame.invert()));
+        rotate(side + "手首", [
+          MathUtils.radToDeg(e.x),
+          MathUtils.radToDeg(e.y),
+          MathUtils.radToDeg(e.z)
+        ]);
+      }
     },
     clear() {
       replace();
+      hands = [];
       edits = {};
       weight = 1;
     }

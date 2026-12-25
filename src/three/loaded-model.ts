@@ -156,7 +156,7 @@ export function createThreeMmdModel(options: {
     return state;
   };
   return {
-    controlRig: createControlRig(options.mesh, index, replaceControls, setControlWeight),
+    controlRig: createControlRig(options.mesh, options.bones, index, replaceControls, setControlWeight),
     layers,
     root: object,
     get object() {

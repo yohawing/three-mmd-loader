@@ -1,3 +1,4 @@
+import { HandOrientation, type HandPoseLayer } from "./handOrientation.js";
 import * as THREE from "three";
 import { applyMorphOverrides, validateMorphOverrides } from "./morphOverrides.js";
 
@@ -119,6 +120,8 @@ export class MmdAnimRuntime implements MmdRuntime {
     frameRate: 30
   };
   private worldMatrices: Float32Array;
+  private readonly ownedMatrices: Float32Array;
+  private readonly handOrientation = new HandOrientation();
   private morphWeights: Float32Array;
   private readonly hostMorphWeights: Float32Array;
   private readonly debugStages: MutableDebugStages = createEmptyDebugStages();
@@ -167,7 +170,8 @@ export class MmdAnimRuntime implements MmdRuntime {
       "MmdAnimRuntime ikMaxIterationsCap"
     );
     this.wasmClip = options.clip;
-    this.worldMatrices = new Float32Array(this.wasmRuntime.worldMatrixF32Len());
+    this.ownedMatrices = new Float32Array(this.wasmRuntime.worldMatrixF32Len());
+    this.worldMatrices = this.ownedMatrices;
     this.morphWeights = new Float32Array(this.wasmRuntime.morphWeightLen?.() ?? this.wasmModel.morphCount?.() ?? 0);
     this.hostMorphWeights = new Float32Array(this.morphWeights.length);
     this.state = createFrameState(options.initialSeconds ?? 0, this.frameRate);
@@ -194,7 +198,7 @@ export class MmdAnimRuntime implements MmdRuntime {
   evaluate(seconds: number, options?: MmdRuntimeEvaluateOptions): MmdFrameState {
     const overrides = options?.morphOverrides;
     validateMorphOverrides(overrides, this.hostMorphWeights.length);
-    const layer = options?.poseLayer;
+    const layer: HandPoseLayer | undefined = options?.poseLayer;
     if (layer) {
       if (this.hostRig || this.parsedTrackRuntime) throw new Error("HostRig and parsed tracks do not support pose layers");
       const supported = this.wasmClip ? this.wasmRuntime.evaluateClipFrameWithPoseLayer
@@ -256,6 +260,14 @@ export class MmdAnimRuntime implements MmdRuntime {
     }
     if (poseEvaluated) {
       this.copyWasmOutput();
+      if (layer?.hands?.length && layer.handWeight) {
+        // Never edit the WASM runtime's borrowed output view.
+        if (this.worldMatrices !== this.ownedMatrices) {
+          this.ownedMatrices.set(this.worldMatrices);
+          this.worldMatrices = this.ownedMatrices;
+        }
+        this.handOrientation.apply(this.worldMatrices, layer.hands, layer.handWeight);
+      }
       this.syncBoundMesh();
       this.captureDebugStage("vmdInterpolation");
       this.captureDebugStage("appendTransform");
