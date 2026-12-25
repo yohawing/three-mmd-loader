@@ -731,24 +731,28 @@ describe("ThreeMmdLoader", () => {
     expect(material.map?.wrapT).toBe(THREE.RepeatWrapping);
   });
 
-  it("enables geometry-aware alpha internally for default MMD-compatible outlines", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
+  it.each([
+    [true, undefined, true],
+    [false, undefined, true],
+    [true, true, true],
+    [false, true, true],
+    [true, false, false],
+    [false, false, false]
+  ] as const)("outline=%s, geometry-aware alpha=%s applies alpha=%s", async (outline, option, expected) => {
+    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry").mockReturnValue("alphaBlend");
     const loader = new ThreeMmdLoader({
       textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
+      textureLoader: createDataTextureLoader(createReadableAlphaDataTexture()),
+      ...(option === undefined ? {} : { geometryAwareAlpha: option })
     });
 
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      })
+    const model = await loader.loadModel(
+      createMinimalPmxModelBytes({ materialCount: 1, triangle: true, texturePath: "tex.png" }),
+      { outline }
     );
 
-    expect(geometryAlphaSpy).toHaveBeenCalledOnce();
+    expect(geometryAlphaSpy).toHaveBeenCalledTimes(expected ? 1 : 0);
+    expect(model.diagnostics.materials[0]?.finalTransparencyMode).toBe(expected ? "alphaBlend" : "opaque");
   });
 
   it("reports material transparency diagnostics", async () => {
@@ -757,7 +761,7 @@ describe("ThreeMmdLoader", () => {
       data[index * 4] = 255;
       data[index * 4 + 1] = 255;
       data[index * 4 + 2] = 255;
-      data[index * 4 + 3] = 100;
+      data[index * 4 + 3] = index === 0 ? 100 : 255;
     }
     const texture = new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
     texture.userData.mmdTextureAlphaMode = "alphaBlend";
@@ -806,50 +810,6 @@ describe("ThreeMmdLoader", () => {
       expect.objectContaining({ label: expect.stringContaining("bytes:"), name: "total" })
     );
   });
-
-  it("does not enable internal geometry-aware alpha when outlines are disabled", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
-    const loader = new ThreeMmdLoader({
-      textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
-    });
-
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      }),
-      { outline: false }
-    );
-
-    expect(geometryAlphaSpy).not.toHaveBeenCalled();
-  });
-
-  it("keeps explicit geometry-aware alpha opt-in active when outlines are disabled", async () => {
-    const texture = createReadableAlphaDataTexture();
-    const textureLoader = createDataTextureLoader(texture);
-    const geometryAlphaSpy = vi.spyOn(Textures, "evaluateMmdTextureAlphaGeometry");
-    const loader = new ThreeMmdLoader({
-      geometryAwareAlpha: true,
-      textureMap: { "tex.png": "resolved/tex.png" },
-      textureLoader
-    });
-
-    await loader.loadModel(
-      createMinimalPmxModelBytes({
-        materialCount: 1,
-        triangle: true,
-        texturePath: "tex.png"
-      }),
-      { outline: false }
-    );
-
-    expect(geometryAlphaSpy).toHaveBeenCalledOnce();
-  });
-
 
   it("exposes PMX IK chains on mesh userData when the fixture contains IK", async () => {
     const loader = new ThreeMmdLoader();
@@ -1496,7 +1456,7 @@ function createReadableAlphaDataTexture(): THREE.DataTexture {
     data[index * 4] = 255;
     data[index * 4 + 1] = 255;
     data[index * 4 + 2] = 255;
-    data[index * 4 + 3] = index === 0 ? 100 : 255;
+    data[index * 4 + 3] = 100;
   }
   return new THREE.DataTexture(data, 4, 4, THREE.RGBAFormat);
 }

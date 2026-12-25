@@ -121,7 +121,7 @@ export class ThreeMmdLoader {
           modelUrl: typeof source === "string" ? source : undefined,
           geometry: mesh.geometry,
           morphs: modelData.morphs,
-          geometryAwareAlpha: this.options.geometryAwareAlpha || effectiveOutlines,
+          geometryAwareAlpha: this.options.geometryAwareAlpha ?? true,
           materialDiagnostics,
           textureCache: this.textureCache
         });

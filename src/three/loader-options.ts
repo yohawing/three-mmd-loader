@@ -16,7 +16,7 @@ export interface ThreeMmdLoaderOptions {
   readonly textureLoader?: ThreeMmdTextureLoader;
   /** Overrides the texture loader used for DDS textures. */
   readonly ddsLoader?: ThreeMmdTextureLoader;
-  /** Enables geometry-aware texture alpha checks. Defaults to off, except when outlines require it internally. */
+  /** Enables geometry-aware texture alpha checks. Defaults to true regardless of outline settings. */
   readonly geometryAwareAlpha?: boolean;
   /** Options forwarded to the per-model runtime. */
   readonly runtime?: MmdRuntimeOptions;

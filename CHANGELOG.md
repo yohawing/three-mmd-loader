@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- ThreeMmdLoader now defaults to `geometryAwareAlpha: true` regardless of outlines. Explicit `false` disables geometry-aware checks even with outlines enabled.
 - Updated the bundled mmd-anim runtime to v0.5.9.
 
 ## [0.9.1] - 2026-11-29
