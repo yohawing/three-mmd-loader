@@ -70,6 +70,7 @@ const emptyDebugState = {
  */
 export class WorkerMmdRuntime implements MmdRuntime {
   private readonly mesh: ThreeMmdRuntimeFactoryContext["mesh"];
+  private readonly wasmRuntime: boolean;
   private readonly runtimeOptions: MmdRuntimeOptions;
   private readonly applyScratch: MmdRuntimePoseApplyScratch;
   private readonly frameStateScratch: MutableFrameState = {
@@ -150,11 +151,12 @@ export class WorkerMmdRuntime implements MmdRuntime {
     context: ThreeMmdRuntimeFactoryContext,
     options: WorkerMmdRuntimeOptions = {}
   ) {
+    this.wasmRuntime = options.wasmRuntime === true;
     this.mesh = context.mesh;
     this.runtimeOptions = options.runtimeOptions ?? {};
     this.fallbackTickOptions = { mesh: this.mesh };
     this.inlineFallbackAllowed =
-      options.fallback !== false &&
+      !options.wasmRuntime && options.fallback !== false &&
       (this.runtimeOptions.physics !== "external" || this.runtimeOptions.physicsBackend !== undefined);
     this.fallbackCallback = options.onFallback;
     this.applyScratch = createMmdRuntimePoseApplyScratch(this.mesh);
@@ -179,6 +181,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
     this.worker.postMessage({
       type: "init",
       descriptor,
+      pmxBytes: options.wasmRuntime ? context.modelBytes : undefined,
       runtimeOptions: workerRuntimeOptions(this.runtimeOptions),
       sharedPoseSlots: this.sharedPoseSlots,
       externalPhysics: options.externalPhysics
@@ -253,10 +256,12 @@ export class WorkerMmdRuntime implements MmdRuntime {
     const options = isObject3D(meshOrOptions)
       ? deprecatedOptions
       : meshOrOptions ?? undefined;
+    if (options?.poseLayer && !this.wasmRuntime) throw new Error("Pose layers require wasmRuntime: true");
     if (this.fallbackRuntime) {
       this.fallbackTickOptions.physics = options?.physics;
       this.fallbackTickOptions.ik = options?.ik;
       this.fallbackTickOptions.morphOverrides = options?.morphOverrides;
+      this.fallbackTickOptions.poseLayer = options?.poseLayer;
       const state = this.fallbackRuntime.tick(seconds, this.fallbackTickOptions);
       this.copyFrameState(state);
       this.lastPoseAgeSeconds = 0;
@@ -273,6 +278,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
     this.workerEvaluateOptions.physics = options?.physics;
     this.workerEvaluateOptions.ik = options?.ik;
     this.workerEvaluateOptions.morphOverrides = options?.morphOverrides;
+    this.workerEvaluateOptions.poseLayer = options?.poseLayer;
     this.tickCommand.options = this.workerEvaluateOptions;
     this.post(this.tickCommand as MmdRuntimeWorkerCommand);
     return this.frameStateScratch;
@@ -280,6 +286,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
 
   tickAsync(seconds: number, options?: MmdRuntimeAsyncTickOptions): Promise<MmdFrameState> {
     this.assertActive();
+    if (options?.poseLayer && !this.wasmRuntime) return Promise.reject(new Error("Pose layers require wasmRuntime: true"));
     if (options?.signal?.aborted) {
       return Promise.reject(createAbortError());
     }
@@ -287,6 +294,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
       this.fallbackTickOptions.physics = options?.physics;
       this.fallbackTickOptions.ik = options?.ik;
       this.fallbackTickOptions.morphOverrides = options?.morphOverrides;
+      this.fallbackTickOptions.poseLayer = options?.poseLayer;
       const state = this.fallbackRuntime.tick(seconds, this.fallbackTickOptions);
       this.copyFrameState(state);
       this.lastPoseAgeSeconds = 0;
@@ -317,6 +325,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
         options: {
           physics: options?.physics,
           ik: options?.ik,
+          poseLayer: options?.poseLayer,
           morphOverrides: options?.morphOverrides
         },
         requestId
@@ -667,6 +676,7 @@ export class WorkerMmdRuntime implements MmdRuntime {
 interface MutableEvaluateOptions {
   physics?: boolean;
   ik?: boolean;
+  poseLayer?: MmdRuntimeEvaluateOptions["poseLayer"];
   morphOverrides?: MmdRuntimeEvaluateOptions["morphOverrides"];
 }
 

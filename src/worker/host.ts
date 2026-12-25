@@ -1,3 +1,6 @@
+import type { MmdAnimRuntimeWasmModule } from "../runtime/mmdAnimWasm.js";
+import * as wasm from "../parser/wasm/generated/mmd_anim_wasm.js";
+import { MmdAnimRuntime } from "../runtime/mmdAnimRuntime.js";
 import type { MmdAnimation } from "../parser/model/modelTypes.js";
 import { DefaultMmdRuntime } from "../runtime/core.js";
 import type {
@@ -18,6 +21,7 @@ import {
 } from "./protocol.js";
 
 export interface MmdRuntimeWorkerHostOptions {
+  readonly pmxBytes?: Uint8Array;
   readonly runtime?: MmdRuntime;
   readonly runtimeOptions?: MmdRuntimeOptions;
 }
@@ -28,6 +32,7 @@ export interface MmdRuntimeWorkerHostOptions {
  */
 export class MmdRuntimeWorkerHost {
   readonly mesh;
+  private readonly ownedRuntime?: MmdAnimRuntime;
   private readonly runtime: MmdRuntime;
   private readonly poseBuffer: MmdRuntimePoseBuffer;
   private currentEpoch = 0;
@@ -39,7 +44,13 @@ export class MmdRuntimeWorkerHost {
     options: MmdRuntimeWorkerHostOptions = {}
   ) {
     this.mesh = buildShadowMmdSkinnedMesh(descriptor);
-    this.runtime = options.runtime ?? new DefaultMmdRuntime(options.runtimeOptions);
+    if (options.pmxBytes && !options.runtime) {
+      this.ownedRuntime = MmdAnimRuntime.fromPmxBytes(wasm as unknown as MmdAnimRuntimeWasmModule, options.pmxBytes, {
+        ...options.runtimeOptions, mesh: this.mesh,
+        physics: options.runtimeOptions?.physics === "external" ? "external" : "none"
+      });
+    }
+    this.runtime = options.runtime ?? this.ownedRuntime ?? new DefaultMmdRuntime(options.runtimeOptions);
     this.poseBuffer = createMmdRuntimePoseBuffer(
       descriptor.bones.length,
       descriptor.morphCount
@@ -106,7 +117,8 @@ export class MmdRuntimeWorkerHost {
     }
     this.disposed = true;
     this.currentEpoch += 1;
-    this.runtime.clearAnimation();
+    if (this.ownedRuntime) this.ownedRuntime.dispose();
+    else this.runtime.clearAnimation();
     this.mesh.geometry.dispose();
     const material = this.mesh.material;
     if (Array.isArray(material)) {

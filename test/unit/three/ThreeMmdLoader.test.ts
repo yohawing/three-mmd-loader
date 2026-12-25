@@ -139,6 +139,7 @@ describe("ThreeMmdLoader", () => {
 
     expect(model.runtime).toBe(runtime);
     expect(fromPmxBytes).toHaveBeenCalledWith(expect.any(Object), source, {
+      mesh: model.mesh,
       frameRate: 60,
       initialSeconds: undefined,
       physics: "none",

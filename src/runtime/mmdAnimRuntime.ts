@@ -54,6 +54,8 @@ type MutableDebugStages = {
   -readonly [K in keyof MmdRuntimeDebugState["stages"]]: MmdAnimRuntimeDebugStageState;
 };
 
+const noIndices = new Uint32Array(0);
+const noWeights = new Float32Array(0);
 const defaultMmdAnimIkTolerance = 1.0e-2;
 const emptyBonePhysicsToggles = Object.freeze({});
 
@@ -63,6 +65,8 @@ interface MmdAnimRuntimeDebugStageState {
 }
 
 export interface MmdAnimRuntimeOptions {
+  /** Bind a matching mesh for rest-pose evaluation before the first clip. */
+  readonly mesh?: THREE.SkinnedMesh;
   /** mmd-anim WASM module namespace. */
   readonly wasm?: MmdAnimRuntimeWasmModule;
   /** Prebuilt mmd-anim model. If omitted, wasm.WasmMmdModel.fromPmxBytes and pmxBytes are required. */
@@ -167,6 +171,16 @@ export class MmdAnimRuntime implements MmdRuntime {
     this.morphWeights = new Float32Array(this.wasmRuntime.morphWeightLen?.() ?? this.wasmModel.morphCount?.() ?? 0);
     this.hostMorphWeights = new Float32Array(this.morphWeights.length);
     this.state = createFrameState(options.initialSeconds ?? 0, this.frameRate);
+    if (options.mesh) this.bindMesh(options.mesh);
+  }
+
+  private bindMesh(mesh: THREE.SkinnedMesh): void {
+    this.mesh = mesh;
+    writeParentBoneIndices(mesh.skeleton.bones, this.scratchParentBoneIndices);
+    ensureScratchMatrixArrayLength(this.scratchWorldMatrices, mesh.skeleton.bones.length);
+    this.externalPhysicsStepper.bind(
+      this.physicsMode === "external" && this.physicsBackend ? readRuntimeExternalPhysics(mesh) : undefined
+    );
   }
 
   static fromPmxBytes(
@@ -180,7 +194,13 @@ export class MmdAnimRuntime implements MmdRuntime {
   evaluate(seconds: number, options?: MmdRuntimeEvaluateOptions): MmdFrameState {
     const overrides = options?.morphOverrides;
     validateMorphOverrides(overrides, this.hostMorphWeights.length);
-    if (!this.hostRig && !this.parsedTrackRuntime && overrides?.indices.length) {
+    const layer = options?.poseLayer;
+    if (layer) {
+      if (this.hostRig || this.parsedTrackRuntime) throw new Error("HostRig and parsed tracks do not support pose layers");
+      const supported = this.wasmClip ? this.wasmRuntime.evaluateClipFrameWithPoseLayer
+        : this.wasmRuntime.evaluateRestPoseWithPoseLayer;
+      if (!supported) throw new Error("Rebuild mmd-anim WASM with pose layer support");
+    } else if (!this.hostRig && !this.parsedTrackRuntime && overrides?.indices.length) {
       const supported = this.wasmClip
         ? this.wasmRuntime.evaluateClipFrameWithMorphOverrides
         : this.wasmRuntime.evaluateRestPoseWithMorphOverrides;
@@ -196,18 +216,32 @@ export class MmdAnimRuntime implements MmdRuntime {
       return copyFrameStateInto(this.evaluateReturnState, state);
     }
     let poseEvaluated = false;
-    if (overrides?.indices.length) {
+    if (layer || overrides?.indices.length) {
       // Match ordinary clip/rest evaluation, including its default IK policy.
       const configuredIk = this.wasmClip && (this.ikTolerance !== undefined || this.ikMaxIterationsCap !== undefined);
       const tolerance = configuredIk ? this.ikTolerance ?? defaultMmdAnimIkTolerance : undefined;
       const cap = configuredIk ? this.ikMaxIterationsCap ?? 0 : 0;
-      if (this.wasmClip) {
+      const indices = overrides?.indices ?? noIndices;
+      const weights = overrides?.weights ?? noWeights;
+      if (layer) {
+        if (this.wasmClip) {
+          this.wasmRuntime.evaluateClipFrameWithPoseLayer?.(
+            this.wasmClip, this.state.frame, layer.boneIndices, layer.boneValues, layer.armIndices, layer.armValues,
+            indices, weights, tolerance, cap, options?.ik !== false
+          );
+        } else {
+          this.wasmRuntime.evaluateRestPoseWithPoseLayer?.(
+            layer.boneIndices, layer.boneValues, layer.armIndices, layer.armValues,
+            indices, weights, tolerance, cap, options?.ik !== false
+          );
+        }
+      } else if (this.wasmClip) {
         this.wasmRuntime.evaluateClipFrameWithMorphOverrides?.(
-          this.wasmClip, this.state.frame, overrides.indices, overrides.weights, tolerance, cap, options?.ik !== false
+          this.wasmClip, this.state.frame, indices, weights, tolerance, cap, options?.ik !== false
         );
       } else {
         this.wasmRuntime.evaluateRestPoseWithMorphOverrides?.(
-          overrides.indices, overrides.weights, tolerance, cap, options?.ik !== false
+          indices, weights, tolerance, cap, options?.ik !== false
         );
       }
       this._restPoseDirty = true;
@@ -481,18 +515,12 @@ export class MmdAnimRuntime implements MmdRuntime {
     this.wasmRuntime.resetIkHistory?.();
     this.clearHostRig();
     this._restPoseDirty = true;
-    this.mesh = mesh;
+    this.bindMesh(mesh);
     this.mmdAnimation = animation;
     this.parsedTrackRuntime = undefined;
     this.scratchCameraFrameHint.index = 0;
     this.releaseCameraTrack();
     this.releaseLightTrack();
-    writeParentBoneIndices(mesh.skeleton.bones, this.scratchParentBoneIndices);
-    this.externalPhysicsStepper.bind(
-      this.physicsMode === "external" && this.physicsBackend
-        ? readRuntimeExternalPhysics(mesh)
-        : undefined
-    );
     this.resetPhysicsState();
     this.externalPhysicsStepper.markEvaluated(undefined);
     this.physicsDisabled = false;

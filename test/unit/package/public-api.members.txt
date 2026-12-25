@@ -1377,6 +1377,7 @@ interface MmdAnimRuntimeOptions
   readonly ikMaxIterationsCap?: number | undefined
   readonly ikTolerance?: number | undefined
   readonly initialSeconds?: number | undefined
+  readonly mesh?: SkinnedMesh<BufferGeometry<NormalBufferAttributes, BufferGeometryEventMap>, Material<MaterialEventMap> | Material<MaterialEventMap>[], Object3DEventMap> | undefined
   readonly model?: MmdAnimRuntimeWasmModel | undefined
   readonly ownsWasmResources?: boolean | undefined
   readonly physics?: "none" | "external" | undefined
@@ -1421,8 +1422,10 @@ interface MmdAnimRuntimeWasmRuntimeInstance
   evaluateClipFrame(clip: MmdAnimRuntimeWasmClip, frame: number): void
   evaluateClipFrameWithIkOptions?(clip: MmdAnimRuntimeWasmClip, frame: number, ikTolerance: number, ikMaxIterationsCap: number): void
   evaluateClipFrameWithMorphOverrides?(clip: MmdAnimRuntimeWasmClip, frame: number, indices: Uint32Array<ArrayBufferLike>, weights: Float32Array<ArrayBufferLike>, ikTolerance: number | undefined, ikMaxIterationsCap: number, ikEnabled: boolean): void
+  evaluateClipFrameWithPoseLayer?(clip: MmdAnimRuntimeWasmClip, frame: number, bones: Uint32Array<ArrayBufferLike>, deltas: Float32Array<ArrayBufferLike>, arms: Uint32Array<ArrayBufferLike>, goals: Float32Array<ArrayBufferLike>, indices: Uint32Array<ArrayBufferLike>, weights: Float32Array<ArrayBufferLike>, tolerance: number | undefined, cap: number, ik: boolean): void
   evaluateRestPose(): void
   evaluateRestPoseWithMorphOverrides?(indices: Uint32Array<ArrayBufferLike>, weights: Float32Array<ArrayBufferLike>, ikTolerance: number | undefined, ikMaxIterationsCap: number, ikEnabled: boolean): void
+  evaluateRestPoseWithPoseLayer?(bones: Uint32Array<ArrayBufferLike>, deltas: Float32Array<ArrayBufferLike>, arms: Uint32Array<ArrayBufferLike>, goals: Float32Array<ArrayBufferLike>, indices: Uint32Array<ArrayBufferLike>, weights: Float32Array<ArrayBufferLike>, tolerance: number | undefined, cap: number, ik: boolean): void
   free?(): void
   morphWeightLen?(): number
   morphWeightsView?(): Float32Array<ArrayBufferLike>
@@ -1475,6 +1478,11 @@ interface MmdLightState
 interface MmdMorphOverrides
   readonly indices: Uint32Array<ArrayBufferLike>
   readonly weights: Float32Array<ArrayBufferLike>
+interface MmdPoseLayer
+  readonly armIndices: Uint32Array<ArrayBufferLike>
+  readonly armValues: Float32Array<ArrayBufferLike>
+  readonly boneIndices: Uint32Array<ArrayBufferLike>
+  readonly boneValues: Float32Array<ArrayBufferLike>
 interface MmdRuntime
   cameraState(): MmdCameraState | undefined
   clearAnimation(): void
@@ -1495,12 +1503,14 @@ interface MmdRuntimeAsyncEvaluateOptions
   readonly ik?: boolean | undefined
   readonly morphOverrides?: MmdMorphOverrides | undefined
   readonly physics?: boolean | undefined
+  readonly poseLayer?: MmdPoseLayer | undefined
   readonly signal?: AbortSignal | undefined
 interface MmdRuntimeAsyncTickOptions
   readonly ik?: boolean | undefined
   readonly mesh?: Object3D<Object3DEventMap> | null | undefined
   readonly morphOverrides?: MmdMorphOverrides | undefined
   readonly physics?: boolean | undefined
+  readonly poseLayer?: MmdPoseLayer | undefined
   readonly signal?: AbortSignal | undefined
 interface MmdRuntimeDebugStageState
   readonly morphWeights: readonly number[]
@@ -1511,6 +1521,7 @@ interface MmdRuntimeEvaluateOptions
   readonly ik?: boolean | undefined
   readonly morphOverrides?: MmdMorphOverrides | undefined
   readonly physics?: boolean | undefined
+  readonly poseLayer?: MmdPoseLayer | undefined
 interface MmdRuntimeOptions
   readonly frameRate?: number | undefined
   readonly ikMaxIterationsCap?: number | undefined
@@ -1523,6 +1534,7 @@ interface MmdRuntimeTickOptions
   readonly mesh?: Object3D<Object3DEventMap> | null | undefined
   readonly morphOverrides?: MmdMorphOverrides | undefined
   readonly physics?: boolean | undefined
+  readonly poseLayer?: MmdPoseLayer | undefined
 interface MmdSelfShadowState
   distance: number
   mode: number
@@ -1723,6 +1735,18 @@ const materialTransparencyMode  @deprecated
   : (material: Material<MaterialEventMap> | undefined, materialInfo: MaterialInfo) => MmdMaterialTransparencyMode
 const MMD_SELF_SHADOW_LAYER
   : 1
+interface MmdAnimationLayer
+  remove(): void
+  weight: number
+interface MmdAnimationLayerOptions
+  readonly bones?: Readonly<Record<string, { translate?: XYZ | undefined; rotate?: XYZ | undefined; }>> | undefined
+  readonly fade?: number | undefined
+  readonly from: number
+  readonly ik?: Readonly<Record<string, Arm>> | undefined
+  readonly to: number
+  readonly weight?: number | undefined
+interface MmdAnimationLayers
+  add(options: MmdAnimationLayerOptions): MmdAnimationLayer
 type MmdAssetKind
   = "texture" | "accessory" | "model" | "motion" | "audio"
 interface MmdCameraTrackSampler
@@ -1959,6 +1983,7 @@ interface ThreeMmdModel
   readonly bones: readonly BoneData[]
   readonly diagnostics: { readonly core: ThreeMmdCoreDiagnostic; readonly source: ModelSourceDiagnostic; readonly textures: readonly TextureLoadDiagnostic[]; readonly materials: readonly MmdDefaultMaterialTransparencyDiagnostic[]; readonly performance: readonly LoaderPerformanceMeasure[]; }
   readonly joints: readonly JointData[]
+  readonly layers: MmdAnimationLayers
   readonly mesh: SkinnedMesh<BufferGeometry<NormalBufferAttributes, BufferGeometryEventMap>, Material<MaterialEventMap> | Material<MaterialEventMap>[], Object3DEventMap>
   readonly metadata: Readonly<ModelMetadata>
   readonly object: Group<Object3DEventMap>  @deprecated
@@ -2622,7 +2647,7 @@ const+type MmdRuntimeTransferablePosePool  @deprecated
   availableCount(): number
   release(pose: MmdRuntimePoseBuffer): boolean
 type MmdRuntimeWorkerCommand
-  = { readonly type: "init"; readonly descriptor: MmdRuntimeModelDescriptor; readonly runtimeOptions?: Omit<MmdRuntimeOptions, "physicsBackend"> | undefined; readonly sharedPoseSlots?: readonly MmdRuntimeSharedPoseSlot[] | undefined; readonly externalPhysics?: CustomBulletWorkerPhysicsConfig | undefined; } | { readonly type: "setAnimation"; readonly epoch: number; readonly animation: MmdAnimation; } | { readonly type: "tick"; readonly epoch: number; readonly seconds: number; readonly options?: MmdRuntimeEvaluateOptions | undefined; readonly requestId?: number | undefined; } | { readonly type: "seek"; readonly epoch: number; readonly seconds: number; } | { readonly type: "resetPose"; readonly epoch: number; } | { readonly type: "clearAnimation"; readonly epoch: number; } | { readonly type: "recycle"; readonly pose: MmdRuntimePoseBuffer; } | { readonly type: "sharedRelease"; } | { readonly type: "dispose"; }
+  = { readonly type: "init"; readonly pmxBytes?: Uint8Array<ArrayBufferLike> | undefined; readonly descriptor: MmdRuntimeModelDescriptor; readonly runtimeOptions?: Omit<MmdRuntimeOptions, "physicsBackend"> | undefined; readonly sharedPoseSlots?: readonly MmdRuntimeSharedPoseSlot[] | undefined; readonly externalPhysics?: CustomBulletWorkerPhysicsConfig | undefined; } | { readonly type: "setAnimation"; readonly epoch: number; readonly animation: MmdAnimation; } | { readonly type: "tick"; readonly epoch: number; readonly seconds: number; readonly options?: MmdRuntimeEvaluateOptions | undefined; readonly requestId?: number | undefined; } | { readonly type: "seek"; readonly epoch: number; readonly seconds: number; } | { readonly type: "resetPose"; readonly epoch: number; } | { readonly type: "clearAnimation"; readonly epoch: number; } | { readonly type: "recycle"; readonly pose: MmdRuntimePoseBuffer; } | { readonly type: "sharedRelease"; } | { readonly type: "dispose"; }
 type MmdRuntimeWorkerCommandEnvelope  @deprecated
   readonly command: MmdRuntimeWorkerCommand
   readonly runtimeId: number
@@ -2659,6 +2684,7 @@ const+type MmdRuntimeWorkerHost  @deprecated
   seek(seconds: number): MmdFrameState
   setAnimation(animation: MmdAnimation): MmdRuntimePoseBuffer
 type MmdRuntimeWorkerHostOptions  @deprecated
+  readonly pmxBytes?: Uint8Array<ArrayBufferLike> | undefined
   readonly runtime?: MmdRuntime | undefined
   readonly runtimeOptions?: MmdRuntimeOptions | undefined
 interface MmdRuntimeWorkerLease
@@ -2746,6 +2772,7 @@ type WorkerMmdRuntimeFactoryOptions  @deprecated
   readonly poolSize?: number | undefined
   readonly runtimeOptions?: MmdRuntimeOptions | undefined
   readonly sharedMemory?: "auto" | "required" | "disabled" | undefined
+  readonly wasmRuntime?: boolean | undefined
   readonly workerFactory?: ((context: ThreeMmdRuntimeFactoryContext) => MmdRuntimeWorkerLike) | undefined
   readonly workerOptions?: WorkerOptions | undefined
   readonly workerUrl?: string | URL | undefined
@@ -2757,6 +2784,7 @@ interface WorkerMmdRuntimeOptions
   readonly poolSize?: number | undefined
   readonly runtimeOptions?: MmdRuntimeOptions | undefined
   readonly sharedMemory?: "auto" | "required" | "disabled" | undefined
+  readonly wasmRuntime?: boolean | undefined
   readonly workerFactory?: ((context: ThreeMmdRuntimeFactoryContext) => MmdRuntimeWorkerLike) | undefined
   readonly workerOptions?: WorkerOptions | undefined
   readonly workerUrl?: string | URL | undefined

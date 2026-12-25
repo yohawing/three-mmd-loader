@@ -60,7 +60,7 @@ export type {
   MmdAnimRuntimeWasmModule,
   MmdAnimRuntimeWasmRuntimeInstance
 } from "./mmdAnimWasm.js";
-export type { MmdMorphOverrides, DefaultMmdRuntimeOptions, MmdRuntimeOptions, MmdFrameState, MmdRuntime, MmdRuntimeAsyncEvaluateOptions, MmdRuntimeAsyncTickOptions, MmdRuntimeDebugStageState, MmdRuntimeDebugState, MmdRuntimeEvaluateOptions, MmdRuntimeTickOptions } from "./types.js";
+export type { MmdPoseLayer, MmdMorphOverrides, DefaultMmdRuntimeOptions, MmdRuntimeOptions, MmdFrameState, MmdRuntime, MmdRuntimeAsyncEvaluateOptions, MmdRuntimeAsyncTickOptions, MmdRuntimeDebugStageState, MmdRuntimeDebugState, MmdRuntimeEvaluateOptions, MmdRuntimeTickOptions } from "./types.js";
 
 // Deprecated in 0.9.0, removed in 1.0.0
 /** @deprecated Internal helper; will be removed from the public API in 1.0.0. Use loadMmdAnimWasmVmd. */
